@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-label="Buril">
+  <title>Buril</title>
+  <defs>
+    <radialGradient id="br-glow-light" cx="48" cy="46" r="12.35" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#0D9488" stop-opacity=".3"/>
+      <stop offset="1" stop-color="#0D9488" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <g transform="translate(-2 -2) rotate(30 32 32)" fill="#20252B">
+    <circle cx="12" cy="32" r="7"/>
+    <polygon points="17,29.25 44,29.25 52,34.75 17,34.75"/>
+  </g>
+  <circle cx="48" cy="46" r="12.35" fill="url(#br-glow-light)"/>
+  <circle cx="48" cy="46" r="8.075" fill="none" stroke="#0D9488" stroke-width="1.9" opacity=".35"/>
+  <circle cx="48" cy="46" r="4.75" fill="#0D9488"/>
+</svg>
