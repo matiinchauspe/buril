@@ -4,6 +4,7 @@ import path from "node:path";
 import { type Config } from "./config";
 import { parseFrontmatter, validateFile } from "./entry";
 import { RELATIONS } from "./format";
+import { acquireTopicLock } from "./lock";
 import { homeEnv } from "./paths";
 
 export interface TopicEntry {
@@ -164,21 +165,34 @@ async function runCommand(command: string, prompt: string): Promise<string> {
   }
 }
 
-/** Throws when the command fails, leaving the page as it was. */
-export async function consolidateTopic(config: Config, project: string, topic: string): Promise<number> {
-  const command = config.consolidatorCommand;
-  if (!command) throw new Error("no `[consolidator] command` in config.toml");
-  let consumed = 0;
-  for (let pass = 0; pass < MAX_PASSES; pass++) {
+async function lockedPass(config: Config, project: string, topic: string): Promise<number | null> {
+  const lock = acquireTopicLock(project, topic);
+  if (!lock) return null;
+  try {
     const entries = entriesByTopic(config.root, project).get(topic) ?? [];
     const file = pagePath(config.root, project, topic);
     const page = readPage(file);
     const pending = pendingFor(entries, page.sources);
-    if (pending.length === 0) break;
-    const body = await runCommand(command, buildPrompt(project, topic, page.body, entries));
+    if (pending.length === 0) return 0;
+    const body = await runCommand(config.consolidatorCommand!, buildPrompt(project, topic, page.body, entries));
     writeAtomic(file, renderPage(project, topic, entries.map((e) => e.id), body));
     updateIndex(config.root, project, topic, entries.length);
-    consumed += pending.length;
+    return pending.length;
+  } finally {
+    lock.release();
+  }
+}
+
+/** Throws when the command fails, leaving the page as it was. */
+export async function consolidateTopic(config: Config, project: string, topic: string): Promise<number> {
+  if (!config.consolidatorCommand) throw new Error("no `[consolidator] command` in config.toml");
+  let consumed = 0;
+  // The check that ends the loop runs after the release: a child that lost the lock to this one
+  // exited trusting that check to see its entry.
+  for (let pass = 0; pass < MAX_PASSES; pass++) {
+    const n = await lockedPass(config, project, topic);
+    if (n === null || n === 0) break;
+    consumed += n;
   }
   return consumed;
 }

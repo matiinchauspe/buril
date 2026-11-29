@@ -17,3 +17,7 @@ export function indexPath(home: string = burilHome()): string {
 export function homeEnv(home: string): Record<string, string> {
   return { BURIL_HOME: home };
 }
+
+export function locksDir(home: string = burilHome()): string {
+  return path.join(home, "locks");
+}
