@@ -1,0 +1,4 @@
+# Written by `buril init --root <path>` to $BURIL_HOME/config.toml (default ~/.buril/config.toml).
+
+# Outside BURIL_HOME on purpose, so deleting ~/.buril (regenerable state only) never loses a note.
+root = "/path/to/memory"

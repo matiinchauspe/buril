@@ -1,0 +1,11 @@
+import { homedir } from "node:os";
+import path from "node:path";
+
+/** The only reader of BURIL_HOME, so every caller agrees on the home. */
+export function burilHome(): string {
+  return process.env.BURIL_HOME ?? path.join(homedir(), ".buril");
+}
+
+export function configPath(home: string = burilHome()): string {
+  return path.join(home, "config.toml");
+}
