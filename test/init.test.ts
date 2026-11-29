@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { parse } from "smol-toml";
 import { runCli, tempDir } from "./support/cli";
 
 describe("buril init and doctor on the config", () => {
@@ -22,6 +23,10 @@ describe("buril init and doctor on the config", () => {
     expect(init.exitCode).toBe(0);
     const config = readFileSync(path.join(home, "config.toml"), "utf8");
     expect(config).toContain(`root = ${JSON.stringify(root)}`);
+    const parsed = parse(config) as { consolidator: { command: string } };
+    expect(parsed.consolidator.command).toBe(
+      'claude -p --model haiku --tools "" --setting-sources "" --strict-mcp-config --disable-slash-commands --no-session-persistence --output-format json',
+    );
 
     const doctor = await runCli(["doctor"], { home });
     expect(doctor.exitCode).toBe(0);

@@ -137,6 +137,37 @@ describe("buril consolidate", () => {
     expect(keys.filter((k) => /^CLAUDE/.test(k) || k === "SECRET_TOKEN" || k === "BURIL_HOME")).toEqual([]);
   });
 
+  test("the default command is the trimmed claude call, run from an empty directory, and its JSON envelope yields the page", async () => {
+    const bin = path.join(work, "bin");
+    mkdirSync(bin);
+    const fake = path.join(bin, "claude");
+    writeFileSync(
+      fake,
+      `#!/bin/sh\npwd > "${work}/cwd.txt"\nls -A | wc -l > "${work}/cwd-entries.txt"\necho "$@" > "${work}/args.txt"\ncat > /dev/null\nprintf '{"is_error":false,"result":"Page from claude."}'\n`,
+    );
+    chmodSync(fake, 0o755);
+    rmSync(path.join(home, "config.toml"));
+    await runCli(["init", "--root", root], { home });
+
+    const saved = await runCli([...SAVE, "--topic", "stock", "--title", "Default command"], {
+      home,
+      stdin: "A body.\n",
+      env: { PATH: `${bin}:${process.env.PATH}` },
+    });
+    expect(saved.exitCode).toBe(0);
+    await waitFor(() => existsSync(index), "the index line");
+
+    expect(readFileSync(page, "utf8")).toContain("Page from claude.");
+    expect(readFileSync(page, "utf8")).not.toContain("is_error");
+    const args = readFileSync(path.join(work, "args.txt"), "utf8").trim();
+    expect(args).toBe(
+      '-p --model haiku --tools  --setting-sources  --strict-mcp-config --disable-slash-commands --no-session-persistence --output-format json',
+    );
+    expect(args).not.toContain("--bare");
+    expect(readFileSync(path.join(work, "cwd-entries.txt"), "utf8").trim()).toBe("0");
+    expect(readFileSync(path.join(work, "cwd.txt"), "utf8").trim()).not.toContain(root);
+  });
+
   test("an envelope reporting an error is a failed run, not a page", async () => {
     writeFileSync(path.join(work, "stub.sh"), `#!/bin/sh\ncat >/dev/null\nprintf '{"is_error":true,"result":"Not logged in"}'\n`);
     handWrite(mintUlid(), "stock", "Doomed");

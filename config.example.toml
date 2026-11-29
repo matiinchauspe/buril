@@ -1,8 +1,22 @@
 # Written by `buril init --root <path>` to $BURIL_HOME/config.toml (default ~/.buril/config.toml).
 
-# Outside BURIL_HOME on purpose, so deleting ~/.buril (regenerable state only) never loses a note.
+# The memory folder. Kept outside BURIL_HOME on purpose: deleting ~/.buril (regenerable state only)
+# must never lose a note.
 root = "/path/to/memory"
 
-# Add a `[consolidator]` table with a `command` key that `buril save` runs: prompt on stdin, page
-# body on stdout, from an empty directory with only HOME and PATH, so the calling session's
-# variables never reach it. Unset, `save` only writes the entry.
+[consolidator]
+# The command `buril save` runs in the background to rewrite a topic's page: prompt on stdin, page
+# body on stdout. It runs from an empty directory with only HOME, PATH and USER, so no project
+# CLAUDE.md loads and the calling session's variables never reach it.
+#
+# The default is Claude Code's headless mode, trimmed so a rewrite costs one cheap turn:
+#   --model haiku                  the smallest model that can rewrite a page
+#   --tools ""                     the page is text in, text out; the model needs no tool
+#   --setting-sources ""           no settings or hooks: they would run inside every rewrite
+#   --strict-mcp-config            no MCP servers from the user's config start
+#   --disable-slash-commands       loads no skills
+#   --no-session-persistence       leaves no session transcript behind for each rewrite
+#   --output-format json           buril reads the page from the `result` field
+# `--bare` is absent on purpose: it drops the OAuth login, so the call would fall to the paid API
+# instead of the subscription.
+command = 'claude -p --model haiku --tools "" --setting-sources "" --strict-mcp-config --disable-slash-commands --no-session-persistence --output-format json'
