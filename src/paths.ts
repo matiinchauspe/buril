@@ -9,3 +9,7 @@ export function burilHome(): string {
 export function configPath(home: string = burilHome()): string {
   return path.join(home, "config.toml");
 }
+
+export function indexPath(home: string = burilHome()): string {
+  return path.join(home, "index.sqlite");
+}

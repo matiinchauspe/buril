@@ -5,6 +5,7 @@ import { renderFormatDoc, RELATIONS } from "./format";
 import { runInit } from "./init";
 import { burilHome } from "./paths";
 import { runSave } from "./save";
+import { runSearch } from "./search";
 
 const USAGE = `usage:
   buril init --root <path>
@@ -13,7 +14,8 @@ const USAGE = `usage:
   buril save --project <p> --type <type> --topic <t> --title <title> --agent <agent>
              [--model <m>] [--session-id <s>] [--keywords-es a,b,c] [--see <path>]
              [--supersedes|--retracts|--extends|--corrects <id,id>] [--body <text> | body on stdin]
-  buril save --summary --project <p> --title <title> --agent <agent> [...]   (a session summary)`;
+  buril save --summary --project <p> --title <title> --agent <agent> [...]   (a session summary)
+  buril search <query> [--project <p>] [--limit <n>]`;
 
 function fail(message: string): number {
   process.stderr.write(`${message}\n`);
@@ -91,6 +93,22 @@ async function main(argv: string[]): Promise<number> {
       });
       if ("fault" in result) return fail(result.fault);
       process.stdout.write(`${result.file}\n`);
+      return 0;
+    }
+    case "search": {
+      const { values, positionals } = parseArgs({
+        args: rest,
+        allowPositionals: true,
+        options: { project: { type: "string" }, limit: { type: "string" } },
+      });
+      if (positionals.length === 0) return fail(USAGE);
+      const limit = values.limit === undefined ? undefined : Number(values.limit);
+      if (limit !== undefined && (!Number.isInteger(limit) || limit < 1)) return fail("--limit must be a positive integer");
+      const result = runSearch(home, positionals.join(" "), { project: values.project, limit });
+      if ("fault" in result) return fail(result.fault);
+      for (const hit of result) {
+        process.stdout.write(`${hit.kind}\t${hit.project}\t${hit.id.slice(0, 8)}\t${hit.title}\n  ${hit.file}\n`);
+      }
       return 0;
     }
     default:
