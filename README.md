@@ -40,4 +40,4 @@ is pure `.md`.
 
 ## Status
 
-The spec is written and the first slices are charted. `init`, `save`, `doctor` and `format` exist; search and consolidation do not yet.
+The spec is written and the first slices are charted. `init`, `save`, `doctor`, `format` and `search` exist; consolidation does not yet.
