@@ -145,6 +145,23 @@ export function cleanEnv(): Record<string, string> {
   return env;
 }
 
+/** `claude --output-format json` prints an envelope around the page; any other command's stdout is the page itself. */
+function pageFrom(out: string): string {
+  let page = out;
+  try {
+    const envelope: unknown = JSON.parse(out);
+    if (typeof envelope === "object" && envelope !== null && "result" in envelope && typeof envelope.result === "string") {
+      // A lost login exits 0 with the message in `result`, which would be written as the page.
+      if ("is_error" in envelope && envelope.is_error === true) throw new Error(`consolidator failed: ${envelope.result}`);
+      page = envelope.result;
+    }
+  } catch (error) {
+    if (!(error instanceof SyntaxError)) throw error;
+  }
+  if (page.trim() === "") throw new Error("consolidator printed no page");
+  return page;
+}
+
 async function runCommand(command: string, prompt: string): Promise<string> {
   // An empty cwd, so no project instructions file is picked up from where the child happens to run.
   const cwd = mkdtempSync(path.join(tmpdir(), "buril-consolidate-"));
@@ -158,8 +175,7 @@ async function runCommand(command: string, prompt: string): Promise<string> {
     });
     const [out, err, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
     if (code !== 0) throw new Error(`consolidator exited ${code}: ${err.trim().split("\n").pop() ?? ""}`);
-    if (out.trim() === "") throw new Error("consolidator printed no page");
-    return out;
+    return pageFrom(out);
   } finally {
     rmSync(cwd, { recursive: true, force: true });
   }

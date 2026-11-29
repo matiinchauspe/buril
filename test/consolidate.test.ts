@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { mintUlid } from "../src/ulid";
 import { runCli, tempDir } from "./support/cli";
@@ -28,7 +28,7 @@ describe("buril consolidate", () => {
       `#!/bin/sh\ncat >> "${work}/prompts.txt"\nenv > "${work}/env.txt"\necho run >> "${work}/calls.txt"\nsleep ${delaySeconds}\nprintf 'Reservation lowers stock.\\n'\n`,
     );
     chmodSync(script, 0o755);
-    appendFileSync(path.join(home, "config.toml"), `\n[consolidator]\ncommand = "${script}"\n`);
+    writeFileSync(path.join(home, "config.toml"), `root = ${JSON.stringify(root)}\n\n[consolidator]\ncommand = "${script}"\n`);
   }
 
   const calls = (): number =>
@@ -135,6 +135,15 @@ describe("buril consolidate", () => {
     expect(keys).toContain("PATH");
     expect(keys).toContain("USER");
     expect(keys.filter((k) => /^CLAUDE/.test(k) || k === "SECRET_TOKEN" || k === "BURIL_HOME")).toEqual([]);
+  });
+
+  test("an envelope reporting an error is a failed run, not a page", async () => {
+    writeFileSync(path.join(work, "stub.sh"), `#!/bin/sh\ncat >/dev/null\nprintf '{"is_error":true,"result":"Not logged in"}'\n`);
+    handWrite(mintUlid(), "stock", "Doomed");
+    const swept = await runCli(["consolidate", "--pending"], { home });
+    expect(swept.exitCode).toBe(1);
+    expect(swept.stderr).toContain("Not logged in");
+    expect(existsSync(page)).toBe(false);
   });
 
   test("session summaries are never fed to the consolidator", async () => {
