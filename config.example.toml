@@ -2,3 +2,7 @@
 
 # Outside BURIL_HOME on purpose, so deleting ~/.buril (regenerable state only) never loses a note.
 root = "/path/to/memory"
+
+# Add a `[consolidator]` table with a `command` key that `buril save` runs: prompt on stdin, page
+# body on stdout, from an empty directory with only HOME and PATH, so the calling session's
+# variables never reach it. Unset, `save` only writes the entry.

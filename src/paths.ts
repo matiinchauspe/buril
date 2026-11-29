@@ -13,3 +13,7 @@ export function configPath(home: string = burilHome()): string {
 export function indexPath(home: string = burilHome()): string {
   return path.join(home, "index.sqlite");
 }
+
+export function homeEnv(home: string): Record<string, string> {
+  return { BURIL_HOME: home };
+}

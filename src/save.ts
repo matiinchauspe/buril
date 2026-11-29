@@ -1,6 +1,7 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { loadConfig } from "./config";
+import { spawnConsolidator } from "./consolidate";
 import { validateFile } from "./entry";
 import { ENTRY_TYPES, RELATIONS, type Relation } from "./format";
 import { mintUlid } from "./ulid";
@@ -96,5 +97,6 @@ export function runSave(home: string, input: SaveInput): { file: string } | { fa
   const file = path.join(config.root, relative);
   mkdirSync(path.dirname(file), { recursive: true });
   writeFileSync(file, text, { flag: "wx" });
+  if (!input.session && config.consolidatorCommand) spawnConsolidator(home, input.project, input.topic!);
   return { file };
 }

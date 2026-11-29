@@ -1,5 +1,7 @@
 #!/usr/bin/env bun
 import { parseArgs } from "node:util";
+import { loadConfig } from "./config";
+import { consolidateTopic, pendingTopics } from "./consolidate";
 import { runDoctor } from "./doctor";
 import { renderFormatDoc, RELATIONS } from "./format";
 import { runInit } from "./init";
@@ -15,7 +17,8 @@ const USAGE = `usage:
              [--model <m>] [--session-id <s>] [--keywords-es a,b,c] [--see <path>]
              [--supersedes|--retracts|--extends|--corrects <id,id>] [--body <text> | body on stdin]
   buril save --summary --project <p> --title <title> --agent <agent> [...]   (a session summary)
-  buril search <query> [--project <p>] [--limit <n>]`;
+  buril search <query> [--project <p>] [--limit <n>]
+  buril consolidate --pending | --project <p> --topic <t>`;
 
 function fail(message: string): number {
   process.stderr.write(`${message}\n`);
@@ -110,6 +113,31 @@ async function main(argv: string[]): Promise<number> {
         process.stdout.write(`${hit.kind}\t${hit.project}\t${hit.id.slice(0, 8)}\t${hit.title}\n  ${hit.file}\n`);
       }
       return 0;
+    }
+    case "consolidate": {
+      const { values } = parseArgs({
+        args: rest,
+        options: { pending: { type: "boolean" }, project: { type: "string" }, topic: { type: "string" } },
+      });
+      const config = loadConfig(home);
+      if ("fault" in config) return fail(config.fault);
+      const targets: [string, string][] = values.pending
+        ? pendingTopics(config.root)
+        : values.project && values.topic
+          ? [[values.project, values.topic]]
+          : [];
+      if (!values.pending && targets.length === 0) return fail(USAGE);
+      let failed = false;
+      for (const [project, topic] of targets) {
+        try {
+          const n = await consolidateTopic(config, project, topic);
+          process.stdout.write(`${project}/${topic}: ${n} entries consolidated\n`);
+        } catch (error) {
+          failed = true;
+          process.stderr.write(`${project}/${topic}: ${(error as Error).message}\n`);
+        }
+      }
+      return failed ? 1 : 0;
     }
     default:
       return fail(USAGE);

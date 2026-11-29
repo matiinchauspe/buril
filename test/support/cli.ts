@@ -17,10 +17,10 @@ export interface CliResult {
  */
 export async function runCli(
   args: string[],
-  options: { home: string; stdin?: string },
+  options: { home: string; stdin?: string; env?: Record<string, string> },
 ): Promise<CliResult> {
   const proc = Bun.spawn([process.execPath, "run", CLI_ENTRY, ...args], {
-    env: { ...process.env, BURIL_HOME: options.home },
+    env: { ...process.env, ...options.env, BURIL_HOME: options.home },
     stdin: options.stdin !== undefined ? new TextEncoder().encode(options.stdin) : "ignore",
     stdout: "pipe",
     stderr: "pipe",
