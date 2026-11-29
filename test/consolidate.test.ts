@@ -133,6 +133,7 @@ describe("buril consolidate", () => {
       .map((line) => line.split("=")[0] ?? "");
     expect(keys).toContain("HOME");
     expect(keys).toContain("PATH");
+    expect(keys).toContain("USER");
     expect(keys.filter((k) => /^CLAUDE/.test(k) || k === "SECRET_TOKEN" || k === "BURIL_HOME")).toEqual([]);
   });
 

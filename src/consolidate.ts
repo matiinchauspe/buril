@@ -138,10 +138,10 @@ function updateIndex(root: string, project: string, topic: string, count: number
   writeAtomic(file, `${lines.join("\n")}\n`);
 }
 
-/** HOME and PATH only: the calling session's `CLAUDECODE` / `CLAUDE_CODE_*` variables must not reach the model. */
+/** Session variables (`CLAUDECODE`, `CLAUDE_CODE_*`) stay out; USER stays in, or Claude on macOS loses its login. */
 export function cleanEnv(): Record<string, string> {
   const env: Record<string, string> = {};
-  for (const key of ["HOME", "PATH"]) if (process.env[key] !== undefined) env[key] = process.env[key]!;
+  for (const key of ["HOME", "PATH", "USER"]) if (process.env[key] !== undefined) env[key] = process.env[key]!;
   return env;
 }
 
