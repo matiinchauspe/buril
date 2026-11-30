@@ -143,19 +143,28 @@ function writeAtomic(file: string, text: string): void {
   renameSync(tmp, file);
 }
 
-function updateIndex(root: string, project: string, topic: string, count: number): void {
+/** Built from the pages, not the old index, so no topic can overwrite another's line with a stale copy. */
+function indexText(root: string, project: string): string {
+  const dir = path.join(root, project);
+  const lines = readdirSync(dir, { withFileTypes: true })
+    .filter((d) => d.isFile() && d.name.endsWith(".md") && d.name !== "index.md")
+    .map((d) => ({ topic: d.name.slice(0, -3), count: readPage(path.join(dir, d.name)).sources.size }))
+    .filter((p) => p.count > 0)
+    .sort((a, b) => a.topic.localeCompare(b.topic))
+    .map((p) => `- [${p.topic}](${p.topic}.md) — ${p.count} entries`);
+  return [`# ${project}`, ...lines].join("\n") + "\n";
+}
+
+function updateIndex(root: string, project: string): void {
   const file = path.join(root, project, "index.md");
-  let lines: string[];
-  try {
-    lines = readFileSync(file, "utf8").split("\n").filter((l) => l !== "");
-  } catch {
-    lines = [`# ${project}`];
+  let text = indexText(root, project);
+  // A page that lands after this scan may have its own index write land first.
+  for (;;) {
+    writeAtomic(file, text);
+    const now = indexText(root, project);
+    if (now === text) return;
+    text = now;
   }
-  const line = `- [${topic}](${topic}.md) — ${count} entries`;
-  const at = lines.findIndex((l) => l.startsWith(`- [${topic}](`));
-  if (at >= 0) lines[at] = line;
-  else lines.push(line);
-  writeAtomic(file, `${lines.join("\n")}\n`);
 }
 
 /** Session variables (`CLAUDECODE`, `CLAUDE_CODE_*`) stay out; USER stays in, or Claude on macOS loses its login. */
@@ -246,7 +255,7 @@ async function lockedPass(config: Config, project: string, topic: string): Promi
     const { page: body, bridges } = splitBridge(answer);
     if (body.trim() === "") throw new Error("consolidator printed no page");
     writeAtomic(file, renderPage(project, topic, entries.map((e) => e.id), body));
-    updateIndex(config.root, project, topic, entries.length);
+    updateIndex(config.root, project);
     // Only entries the prompt listed as missing a bridge are filled: a model that names another id gets nothing written.
     for (const e of entries) if (!e.hasBridge && bridges.has(e.id)) fillBridge(config.root, e.file, bridges.get(e.id)!);
     return pending.length;
@@ -255,16 +264,22 @@ async function lockedPass(config: Config, project: string, topic: string): Promi
   }
 }
 
+function pendingAfterRelease(root: string, project: string, topic: string): boolean {
+  const entries = entriesByTopic(root, project).get(topic) ?? [];
+  return pendingFor(entries, readPage(pagePath(root, project, topic)).sources).length > 0;
+}
+
 /** Throws when the command fails, leaving the page as it was. */
 export async function consolidateTopic(config: Config, project: string, topic: string): Promise<number> {
   if (!config.small || !config.large) throw new Error("`[consolidator] small` and `large` must both be set in config.toml");
   let consumed = 0;
-  // The check that ends the loop runs after the release: a child that lost the lock to this one
-  // exited trusting that check to see its entry.
   for (let pass = 0; pass < MAX_PASSES; pass++) {
     const n = await lockedPass(config, project, topic);
-    if (n === null || n === 0) break;
+    if (n === null) break;
     consumed += n;
+    // A child that lost the lock to this one exited trusting a check made after the release: an entry
+    // saved during the scan that found nothing is invisible to that scan.
+    if (n === 0 && !pendingAfterRelease(config.root, project, topic)) break;
   }
   return consumed;
 }

@@ -15,6 +15,26 @@ async function waitFor(done: () => boolean, label: string): Promise<void> {
 
 setDefaultTimeout(30_000);
 
+/**
+ * Reading a FIFO blocks until a writer opens it, so holding the writer decides when the code under
+ * test moves on: that pins an interleaving where a sleep would only make it likely.
+ */
+function hold(fifo: string): { ready: Promise<void>; release(): Promise<void> } {
+  const proc = Bun.spawn(["sh", "-c", `exec 3>"${fifo}"; echo ready; cat >&3`], { stdin: "pipe", stdout: "pipe" });
+  let opened = false;
+  const ready = proc.stdout.getReader().read().then(() => {
+    opened = true;
+  });
+  return {
+    ready,
+    async release() {
+      if (opened) proc.stdin.end();
+      else proc.kill();
+      await proc.exited;
+    },
+  };
+}
+
 describe("per-topic lock", () => {
   let home: string;
   let root: string;
@@ -35,8 +55,8 @@ describe("per-topic lock", () => {
     (/^sources: \[(.*)\]$/m.exec(readFileSync(page(topic), "utf8"))?.[1] ?? "").split(", ").filter(Boolean);
   const locks = (): string[] => (existsSync(path.join(home, "locks")) ? readdirSync(path.join(home, "locks")) : []);
 
-  async function save(topic: string, title: string): Promise<string> {
-    const saved = await runCli([...SAVE, "--topic", topic, "--title", title], { home, stdin: `${title} body.\n` });
+  async function save(topic: string, title: string, from: string = home): Promise<string> {
+    const saved = await runCli([...SAVE, "--topic", topic, "--title", title], { home: from, stdin: `${title} body.\n` });
     expect(saved.exitCode).toBe(0);
     return path.basename(saved.stdout.trim()).slice(0, 26);
   }
@@ -48,7 +68,11 @@ describe("per-topic lock", () => {
     await runCli(["init", "--root", root], { home });
   });
 
-  afterEach(() => {
+  afterEach(async () => {
+    // A child left blocked on a FIFO would never exit; a writer that keeps opening it lets any reader through.
+    const drain = Bun.spawn(["sh", "-c", `while :; do for f in "${root}"/pehuapack/entries/zz-gate.md "${root}"/pehuapack/index.md; do [ -p "$f" ] && : > "$f"; done; done`]);
+    await Bun.sleep(300);
+    drain.kill();
     for (const dir of [home, root, work]) rmSync(dir, { recursive: true, force: true });
   });
 
@@ -69,6 +93,65 @@ describe("per-topic lock", () => {
 
     await waitFor(() => existsSync(page()) && sources().length === 2 && locks().length === 0, "the late entry in the page");
     expect(sources().sort()).toEqual([first, second].sort());
+  });
+
+  test("an entry saved during the holder's final scan is in the page when the last child exits", async () => {
+    stub("");
+    const quiet = tempDir("quiet");
+    writeFileSync(path.join(quiet, "config.toml"), `root = "${root}"\n`);
+    const gate = path.join(root, "pehuapack", "entries", "zz-gate.md");
+    mkdirSync(path.dirname(gate), { recursive: true });
+    Bun.spawnSync(["mkfifo", gate]);
+    const first = await save("stock", "First");
+
+    let stopped = false;
+    let stop!: () => void;
+    const stopping = new Promise<void>((resolve) => {
+      stop = () => {
+        stopped = true;
+        resolve();
+      };
+    });
+    let late = "";
+    // Scan 1 finds First; scan 2 is the holder's last, and the entry lands after it listed the files.
+    const serving = (async () => {
+      for (let scan = 1; !stopped; scan++) {
+        const writer = hold(gate);
+        const arrived = await Promise.race([writer.ready.then(() => true), stopping.then(() => false)]);
+        if (arrived && scan === 2) {
+          // The save's own child may start after the holder is done, so run one explicitly while the lock is held.
+          late = await save("stock", "Second", quiet);
+          const child = await runCli(["consolidate", "--project", "pehuapack", "--topic", "stock"], { home });
+          expect(child.exitCode).toBe(0);
+        }
+        await writer.release();
+      }
+    })();
+
+    try {
+      await waitFor(() => late !== "" && existsSync(page()) && sources().length === 2 && locks().length === 0, "the late entry in the page");
+      expect(sources().sort()).toEqual([first, late].sort());
+    } finally {
+      stop();
+      await serving;
+    }
+  });
+
+  test("two topics of one project consolidating at once both end up in the index", async () => {
+    stub("");
+    const index = path.join(root, "pehuapack", "index.md");
+    mkdirSync(path.dirname(index), { recursive: true });
+    Bun.spawnSync(["mkfifo", index]);
+    // Code that reads the index to edit it parks both children on these writers, each holding the same stale text.
+    const writers = [hold(index), hold(index)];
+    await Promise.all([save("stock", "Stock"), save("orders", "Orders")]);
+    const bothDone = (): boolean => existsSync(page("stock")) && existsSync(page("orders")) && locks().length === 0;
+    await Promise.race([Promise.all(writers.map((w) => w.ready)), waitFor(bothDone, "both pages")]);
+    await Promise.all(writers.map((w) => w.release()));
+
+    await waitFor(bothDone, "both pages");
+    const lines = readFileSync(index, "utf8").split("\n").filter((l) => l.startsWith("- ["));
+    expect(lines.sort()).toEqual(["- [orders](orders.md) — 1 entries", "- [stock](stock.md) — 1 entries"]);
   });
 
   test("a lock left by a dead PID is taken over, not waited on", async () => {
