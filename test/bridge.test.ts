@@ -99,7 +99,7 @@ describe("the consolidator fills a missing Spanish bridge", () => {
     expect((await runCli(["doctor"], { home })).exitCode).toBe(0);
   });
 
-  test("a filled entry stays in its topic's next pass, in the prompt and in sources", async () => {
+  test("a filled entry stays in its topic's sources, and leaves the prompt once the page holds it", async () => {
     const script = path.join(work, "capture.sh");
     const seen = path.join(work, "prompt.txt");
     writeFileSync(
@@ -116,7 +116,7 @@ describe("the consolidator fills a missing Spanish bridge", () => {
 
     await runCli(["consolidate", "--pending"], { home });
 
-    expect(readFileSync(seen, "utf8")).toContain(first);
+    expect(readFileSync(seen, "utf8")).not.toContain(first);
     const page = readFileSync(path.join(root, "pehuapack", "stock.md"), "utf8");
     expect(page).toMatch(new RegExp(`sources:[\\s\\S]*${first}[\\s\\S]*${second}`));
   });

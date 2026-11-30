@@ -16,6 +16,7 @@ export interface TopicEntry {
   created: string;
   body: string;
   relations: string[];
+  related: string[];
   rewrites: boolean;
 }
 
@@ -59,6 +60,7 @@ export function entriesByTopic(root: string, project: string): Map<string, Topic
       created: String(data.created),
       body: body.trim(),
       relations,
+      related: RELATIONS.flatMap((r) => (Array.isArray(data[r]) ? (data[r] as string[]) : [])),
       rewrites: (["supersedes", "retracts", "corrects"] as const).some((r) => Array.isArray(data[r]) && data[r].length > 0),
     };
     const topic = String(data.topic);
@@ -108,6 +110,13 @@ export function bridgeWork(entries: TopicEntry[], misses: Record<string, number>
   return entries.filter((e) => !e.hasBridge && (misses[e.id] ?? 0) < MAX_BRIDGE_MISSES);
 }
 
+/** The page already holds the rest; a topic with no page yet has nothing else to go on, so it sends every entry. */
+export function promptEntries(entries: TopicEntry[], pending: TopicEntry[], page: string): TopicEntry[] {
+  if (page.trim() === "") return entries;
+  const wanted = new Set([...pending.map((e) => e.id), ...pending.flatMap((e) => e.related)]);
+  return entries.filter((e) => wanted.has(e.id));
+}
+
 function bridgeInstructions(missing: TopicEntry[]): string[] {
   if (missing.length === 0) return [];
   return [
@@ -126,7 +135,7 @@ function buildPrompt(project: string, topic: string, page: string, entries: Topi
     .join("\n\n");
   return [
     `You maintain the page "${topic}" of the project "${project}" in a working-memory wiki.`,
-    "Rewrite the page so it says what holds today, from the entries below, oldest first.",
+    "Rewrite the current page so it says what holds today, applying the entries below, oldest first. Entries the page already covers are not repeated here.",
     "An entry that supersedes or retracts an older one removes its claim; one that corrects it changes one claim; one that extends it adds.",
     "Answer with the Markdown body of the page only: no frontmatter, no preamble.",
     ...bridgeInstructions(missing),
@@ -277,10 +286,13 @@ async function lockedPass(config: Config, project: string, topic: string, asked:
     const page = readPage(file);
     const pending = pendingFor(entries, page.sources);
     const misses = readMisses(config.root, project, topic);
-    const wanted = bridgeWork(entries, misses).filter((e) => !asked.has(e.id));
-    if (pending.length === 0 && wanted.length === 0) return { consumed: 0, gaveUp: [] };
+    const unasked = bridgeWork(entries, misses).filter((e) => !asked.has(e.id));
+    if (pending.length === 0 && unasked.length === 0) return { consumed: 0, gaveUp: [] };
+    // Bridges are asked only for entries shown; the bridge-only pass that follows covers the rest.
+    const shown = pending.length > 0 ? promptEntries(entries, pending, page.body) : unasked;
+    const wanted = unasked.filter((e) => shown.includes(e));
     const command = pending.some((e) => e.rewrites) ? config.large : config.small;
-    const answer = await runCommand(command!, buildPrompt(project, topic, page.body, entries, wanted));
+    const answer = await runCommand(command!, buildPrompt(project, topic, page.body, shown, wanted));
     const { page: body, bridges } = splitBridge(answer);
     if (body.trim() === "") throw new Error("consolidator printed no page");
     // With nothing pending the page already says what the entries say; only the bridges were asked for.

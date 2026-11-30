@@ -34,7 +34,12 @@ describe("buril consolidate", () => {
   function stubPair(): void {
     for (const size of ["small", "large"]) {
       const script = path.join(work, `${size}.sh`);
-      writeFileSync(script, `#!/bin/sh\ncat >> "${work}/prompts-${size}.txt"\necho ${size} >> "${work}/ran.txt"\nprintf 'Page by ${size}.\\n'\n`);
+      const cur = path.join(work, `cur-${size}.txt`);
+      // Answering the bridge ids keeps a saved entry from earning a later bridge-only run that these tests would count.
+      writeFileSync(
+        script,
+        `#!/bin/sh\ncat > "${cur}"\ncat "${cur}" >> "${work}/prompts-${size}.txt"\necho ${size} >> "${work}/ran.txt"\nprintf 'Page by ${size}.\\n'\nids=$(sed -n 's/^Ids: //p' "${cur}" | tr -d ',')\nif [ -n "$ids" ]; then printf '\\n<!-- keywords_es -->\\n'; for id in $ids; do printf '%s: x\\n' "$id"; done; fi\n`,
+      );
       chmodSync(script, 0o755);
     }
     writeFileSync(
