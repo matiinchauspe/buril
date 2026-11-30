@@ -58,7 +58,7 @@ describe("buril consolidate", () => {
     const file = path.join(dir, `${id}-written-by-hand.md`);
     writeFileSync(
       file,
-      `---\nid: ${id}\ntype: discovery\ntitle: ${title}\nproject: pehuapack\ntopic: ${topic}\ncreated: ${year}-${month}-15T10:00:00-03:00\nsource: { agent: human }\n---\nA body.\n`,
+      `---\nid: ${id}\ntype: discovery\ntitle: ${title}\nproject: pehuapack\ntopic: ${topic}\ncreated: ${year}-${month}-15T10:00:00-03:00\nsource: { agent: human }\nkeywords_es: [stock]\n---\nA body.\n`,
     );
     return file;
   }

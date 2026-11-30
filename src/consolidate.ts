@@ -25,6 +25,8 @@ const MAX_PASSES = 5;
 /** The page and the bridge words share one model call, so the words ride behind the page under this line. */
 const BRIDGE_MARKER = "<!-- keywords_es -->";
 const MAX_BRIDGE_WORDS = 20;
+/** Each miss costs a model call, so a sweep stops asking after this many. */
+const MAX_BRIDGE_MISSES = 3;
 
 function walk(dir: string): string[] {
   let names: string[];
@@ -88,8 +90,25 @@ export function pendingFor(entries: TopicEntry[], sources: Set<string>): TopicEn
   return entries.filter((e) => !sources.has(e.id));
 }
 
-function bridgeInstructions(entries: TopicEntry[]): string[] {
-  const missing = entries.filter((e) => !e.hasBridge);
+/** Kept beside the page, not in the entries, which never change after save. */
+function missesPath(root: string, project: string, topic: string): string {
+  return path.join(root, project, ".bridge-misses", `${topic}.json`);
+}
+
+function readMisses(root: string, project: string, topic: string): Record<string, number> {
+  try {
+    const data: unknown = JSON.parse(readFileSync(missesPath(root, project, topic), "utf8"));
+    return typeof data === "object" && data !== null && !Array.isArray(data) ? (data as Record<string, number>) : {};
+  } catch {
+    return {};
+  }
+}
+
+export function bridgeWork(entries: TopicEntry[], misses: Record<string, number>): TopicEntry[] {
+  return entries.filter((e) => !e.hasBridge && (misses[e.id] ?? 0) < MAX_BRIDGE_MISSES);
+}
+
+function bridgeInstructions(missing: TopicEntry[]): string[] {
   if (missing.length === 0) return [];
   return [
     `Then, for each entry id below, add a line ${BRIDGE_MARKER} once, followed by one line per id: "<id>: word, word, ...".`,
@@ -98,7 +117,7 @@ function bridgeInstructions(entries: TopicEntry[]): string[] {
   ];
 }
 
-function buildPrompt(project: string, topic: string, page: string, entries: TopicEntry[]): string {
+function buildPrompt(project: string, topic: string, page: string, entries: TopicEntry[], missing: TopicEntry[]): string {
   const rendered = entries
     .map((e) => {
       const rel = e.relations.length ? `\nrelations: ${e.relations.join("; ")}` : "";
@@ -110,7 +129,7 @@ function buildPrompt(project: string, topic: string, page: string, entries: Topi
     "Rewrite the page so it says what holds today, from the entries below, oldest first.",
     "An entry that supersedes or retracts an older one removes its claim; one that corrects it changes one claim; one that extends it adds.",
     "Answer with the Markdown body of the page only: no frontmatter, no preamble.",
-    ...bridgeInstructions(entries),
+    ...bridgeInstructions(missing),
     "",
     "## Current page",
     page.trim() || "(none yet)",
@@ -211,17 +230,19 @@ async function runCommand(command: string, prompt: string): Promise<string> {
 }
 
 /** hasBridge is from the scan before the model call; re-check on disk so a field added meanwhile is not overwritten. */
-function fillBridge(root: string, file: string, words: string[]): void {
+function fillBridge(root: string, file: string, words: string[]): boolean {
   const text = readFileSync(file, "utf8");
   const parsed = parseFrontmatter(text);
-  if (typeof parsed === "string" || parsed.data.keywords_es !== undefined) return;
+  if (typeof parsed === "string") return false;
+  if (parsed.data.keywords_es !== undefined) return true;
   const match = /^---(\r?\n)([\s\S]*?)(\r?\n)---/.exec(text);
-  if (!match) return;
+  if (!match) return false;
   const end = match[0].length - 3 - match[3]!.length;
   const filled = `${text.slice(0, end)}${match[3]}keywords_es: [${words.map(scalar).join(", ")}]${text.slice(end)}`;
   // An invalid fill would silently drop the entry from later passes.
-  if (validateFile(path.relative(root, file), filled).length) return;
+  if (validateFile(path.relative(root, file), filled).length) return false;
   writeAtomic(file, filled);
+  return true;
 }
 
 export function splitBridge(answer: string): { page: string; bridges: Map<string, string[]> } {
@@ -241,7 +262,13 @@ export function splitBridge(answer: string): { page: string; bridges: Map<string
   return { page: answer.slice(0, at), bridges };
 }
 
-async function lockedPass(config: Config, project: string, topic: string): Promise<number | null> {
+interface Pass {
+  consumed: number;
+  gaveUp: string[];
+}
+
+/** `asked` keeps one invocation from asking for the same entry again on its next pass. */
+async function lockedPass(config: Config, project: string, topic: string, asked: Set<string>): Promise<Pass | null> {
   const lock = acquireTopicLock(project, topic);
   if (!lock) return null;
   try {
@@ -249,16 +276,28 @@ async function lockedPass(config: Config, project: string, topic: string): Promi
     const file = pagePath(config.root, project, topic);
     const page = readPage(file);
     const pending = pendingFor(entries, page.sources);
-    if (pending.length === 0) return 0;
+    const misses = readMisses(config.root, project, topic);
+    const wanted = bridgeWork(entries, misses).filter((e) => !asked.has(e.id));
+    if (pending.length === 0 && wanted.length === 0) return { consumed: 0, gaveUp: [] };
     const command = pending.some((e) => e.rewrites) ? config.large : config.small;
-    const answer = await runCommand(command!, buildPrompt(project, topic, page.body, entries));
+    const answer = await runCommand(command!, buildPrompt(project, topic, page.body, entries, wanted));
     const { page: body, bridges } = splitBridge(answer);
     if (body.trim() === "") throw new Error("consolidator printed no page");
-    writeAtomic(file, renderPage(project, topic, entries.map((e) => e.id), body));
-    updateIndex(config.root, project);
-    // Only entries the prompt listed as missing a bridge are filled: a model that names another id gets nothing written.
-    for (const e of entries) if (!e.hasBridge && bridges.has(e.id)) fillBridge(config.root, e.file, bridges.get(e.id)!);
-    return pending.length;
+    // With nothing pending the page already says what the entries say; only the bridges were asked for.
+    if (pending.length > 0) {
+      writeAtomic(file, renderPage(project, topic, entries.map((e) => e.id), body));
+      updateIndex(config.root, project);
+    }
+    // Only entries the prompt listed are filled: a model that names another id gets nothing written.
+    const gaveUp: string[] = [];
+    for (const e of wanted) {
+      asked.add(e.id);
+      if (bridges.has(e.id) && fillBridge(config.root, e.file, bridges.get(e.id)!)) continue;
+      misses[e.id] = (misses[e.id] ?? 0) + 1;
+      if (misses[e.id]! >= MAX_BRIDGE_MISSES) gaveUp.push(e.id);
+    }
+    if (wanted.some((e) => misses[e.id] !== undefined)) writeAtomic(missesPath(config.root, project, topic), JSON.stringify(misses));
+    return { consumed: pending.length, gaveUp };
   } finally {
     lock.release();
   }
@@ -270,18 +309,22 @@ function pendingAfterRelease(root: string, project: string, topic: string): bool
 }
 
 /** Throws when the command fails, leaving the page as it was. */
-export async function consolidateTopic(config: Config, project: string, topic: string): Promise<number> {
+export async function consolidateTopic(config: Config, project: string, topic: string): Promise<Pass> {
   if (!config.small || !config.large) throw new Error("`[consolidator] small` and `large` must both be set in config.toml");
   let consumed = 0;
+  const gaveUp: string[] = [];
+  const asked = new Set<string>();
   for (let pass = 0; pass < MAX_PASSES; pass++) {
-    const n = await lockedPass(config, project, topic);
-    if (n === null) break;
-    consumed += n;
+    const result = await lockedPass(config, project, topic, asked);
+    if (result === null) break;
+    consumed += result.consumed;
+    gaveUp.push(...result.gaveUp);
+    const n = result.consumed;
     // A child that lost the lock to this one exited trusting a check made after the release: an entry
     // saved during the scan that found nothing is invisible to that scan.
     if (n === 0 && !pendingAfterRelease(config.root, project, topic)) break;
   }
-  return consumed;
+  return { consumed, gaveUp };
 }
 
 export function pendingTopics(root: string): [string, string][] {
@@ -289,7 +332,8 @@ export function pendingTopics(root: string): [string, string][] {
   for (const project of readdirSync(root, { withFileTypes: true })) {
     if (!project.isDirectory() || project.name.startsWith(".")) continue;
     for (const [topic, entries] of entriesByTopic(root, project.name)) {
-      if (pendingFor(entries, readPage(pagePath(root, project.name, topic)).sources).length) out.push([project.name, topic]);
+      const pending = pendingFor(entries, readPage(pagePath(root, project.name, topic)).sources).length > 0;
+      if (pending || bridgeWork(entries, readMisses(root, project.name, topic)).length > 0) out.push([project.name, topic]);
     }
   }
   return out;

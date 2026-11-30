@@ -150,4 +150,63 @@ describe("the consolidator fills a missing Spanish bridge", () => {
     expect(readFileSync(file, "utf8")).toBe(before);
     expect(readFileSync(path.join(root, "pehuapack", "stock.md"), "utf8")).toContain("Page text.");
   });
+  function stubCounting(skipFirstCall: boolean): void {
+    const script = path.join(work, "counting.sh");
+    const calls = path.join(work, "calls.txt");
+    writeFileSync(
+      script,
+      `#!/bin/sh\nids=$(sed -n 's/^Ids: //p' | tr -d ',')\necho run >> '${calls}'\nprintf 'Page text.\\n\\n<!-- keywords_es -->\\n'\nn=$(wc -l < '${calls}')\nif [ ${skipFirstCall ? 1 : 0} = 1 ] && [ "$n" -le 1 ]; then exit 0; fi\nfor id in $ids; do printf '%s: stock\\n' "$id"; done\n`,
+    );
+    chmodSync(script, 0o755);
+    writeFileSync(path.join(home, "config.toml"), `root = ${JSON.stringify(root)}\n\n[consolidator]\nsmall = "${script}"\nlarge = "${script}"\n`);
+  }
+
+  const modelCalls = (): number => {
+    try {
+      return readFileSync(path.join(work, "calls.txt"), "utf8").trim().split("\n").length;
+    } catch {
+      return 0;
+    }
+  };
+
+  test("an entry the model returned no words for is filled by the next sweep", async () => {
+    stubCounting(true);
+    const file = put(mintUlid());
+
+    await runCli(["consolidate", "--pending"], { home });
+    expect(readFileSync(file, "utf8")).not.toContain("keywords_es");
+
+    await runCli(["consolidate", "--pending"], { home });
+    expect(readFileSync(file, "utf8")).toContain("keywords_es: [stock]");
+    expect(modelCalls()).toBe(2);
+  });
+
+  test("a topic with every bridge filled and nothing pending costs no model call on a sweep", async () => {
+    stubCounting(false);
+    put(mintUlid());
+    await runCli(["consolidate", "--pending"], { home });
+    expect(modelCalls()).toBe(1);
+
+    const sweep = await runCli(["consolidate", "--pending"], { home });
+
+    expect(sweep.exitCode).toBe(0);
+    expect(modelCalls()).toBe(1);
+  });
+
+  test("a sweep stops asking for an entry the model keeps skipping, and names it", async () => {
+    const script = path.join(work, "never.sh");
+    const calls = path.join(work, "calls.txt");
+    writeFileSync(script, `#!/bin/sh\ncat >/dev/null\necho run >> '${calls}'\nprintf 'Page text.\\n'\n`);
+    chmodSync(script, 0o755);
+    writeFileSync(path.join(home, "config.toml"), `root = ${JSON.stringify(root)}\n\n[consolidator]\nsmall = "${script}"\nlarge = "${script}"\n`);
+    const id = mintUlid();
+    put(id);
+
+    const outputs: string[] = [];
+    for (let i = 0; i < 5; i++) outputs.push((await runCli(["consolidate", "--pending"], { home })).stdout);
+
+    expect(modelCalls()).toBe(3);
+    expect(outputs.filter((o) => o.includes(id))).toHaveLength(1);
+    expect(outputs[2]).toContain(`no bridge for ${id}`);
+  });
 });

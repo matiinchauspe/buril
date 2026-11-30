@@ -136,8 +136,9 @@ async function main(argv: string[]): Promise<number> {
       let failed = false;
       for (const [project, topic] of targets) {
         try {
-          const n = await consolidateTopic(config, project, topic);
-          process.stdout.write(`${project}/${topic}: ${n} entries consolidated\n`);
+          const { consumed, gaveUp } = await consolidateTopic(config, project, topic);
+          process.stdout.write(`${project}/${topic}: ${consumed} entries consolidated\n`);
+          for (const id of gaveUp) process.stdout.write(`${project}/${topic}: no bridge for ${id}, giving up\n`);
         } catch (error) {
           failed = true;
           process.stderr.write(`${project}/${topic}: ${(error as Error).message}\n`);
