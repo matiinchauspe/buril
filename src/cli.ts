@@ -3,7 +3,7 @@ import { parseArgs } from "node:util";
 import { loadConfig } from "./config";
 import { consolidateTopic, pendingTopics } from "./consolidate";
 import { runDoctor } from "./doctor";
-import { logFailure } from "./failures";
+import { logFailure, logRecovery } from "./failures";
 import { projectFault, RELATION_LABELS, renderFormatDoc, RELATIONS, topicFault } from "./format";
 import { runInit } from "./init";
 import { migrateEngram, migrateWiki, reconcile } from "./migrate";
@@ -23,6 +23,8 @@ const USAGE = `usage:
   buril consolidate --pending | --project <p> --topic <t>
   buril migrate engram --db <engram.db>            (one-off: every observation becomes an entry or a session file)
   buril migrate wiki --dir <wiki folder> --project <p>   (one-off: its raw.md becomes entries)`;
+
+const SWEEP_FAILURES_IN_A_ROW = 3;
 
 function fail(message: string): number {
   process.stderr.write(`${message}\n`);
@@ -141,9 +143,14 @@ async function main(argv: string[]): Promise<number> {
         if (nameFault) return fail(nameFault);
       }
       let failed = false;
+      let inARow = 0;
+      let done = 0;
       for (const [project, topic] of targets) {
         try {
           const { consumed, gaveUp } = await consolidateTopic(config, project, topic);
+          logRecovery(home, project, topic);
+          inARow = 0;
+          done++;
           process.stdout.write(`${project}/${topic}: ${consumed} entries consolidated\n`);
           for (const id of gaveUp) process.stdout.write(`${project}/${topic}: no bridge for ${id}, giving up\n`);
         } catch (error) {
@@ -151,6 +158,11 @@ async function main(argv: string[]): Promise<number> {
           // A save's background child has no terminal, so the log is where its failure can be read.
           logFailure(home, project, topic, (error as Error).message);
           process.stderr.write(`${project}/${topic}: ${(error as Error).message}\n`);
+          // The same expired login or dead network fails every topic, each costing the full timeout.
+          if (++inARow === SWEEP_FAILURES_IN_A_ROW) {
+            process.stderr.write(`stopped after ${inARow} failures in a row; ${targets.length - done} topics left pending\n`);
+            break;
+          }
         }
       }
       return failed ? 1 : 0;

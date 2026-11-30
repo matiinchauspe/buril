@@ -9,10 +9,18 @@ export interface Config {
   large?: string;
   /** Always set: a config written before the key existed gets the default. */
   timeoutMs: number;
+  backoffMs: number;
 }
 
 /** Slow cold-start model call fits; a stalled login prompt must not hang for a day. */
 export const DEFAULT_TIMEOUT_SECONDS = 300;
+/** A one-off blip costs a minute; a lost login doubles its way to about an hour between attempts. */
+export const DEFAULT_BACKOFF_SECONDS = 60;
+
+function positiveSeconds(section: Record<string, unknown>, key: string, fallback: number): number | null {
+  const value = section[key] ?? fallback;
+  return typeof value === "number" && Number.isFinite(value) && value > 0 ? value * 1000 : null;
+}
 
 /** Returns the fault instead of throwing: `doctor` reports it, other commands print it as one stderr line. */
 export function loadConfig(home: string): Config | { fault: string } {
@@ -41,9 +49,9 @@ export function loadConfig(home: string): Config | { fault: string } {
     }
     commands[key] = command;
   }
-  const timeout = section.timeout ?? DEFAULT_TIMEOUT_SECONDS;
-  if (typeof timeout !== "number" || !Number.isFinite(timeout) || timeout <= 0) {
-    return { fault: `${file} has a \`[consolidator] timeout\` that is not a positive number of seconds` };
-  }
-  return { root, ...commands, timeoutMs: timeout * 1000 };
+  const timeoutMs = positiveSeconds(section, "timeout", DEFAULT_TIMEOUT_SECONDS);
+  if (timeoutMs === null) return { fault: `${file} has a \`[consolidator] timeout\` that is not a positive number of seconds` };
+  const backoffMs = positiveSeconds(section, "backoff", DEFAULT_BACKOFF_SECONDS);
+  if (backoffMs === null) return { fault: `${file} has a \`[consolidator] backoff\` that is not a positive number of seconds` };
+  return { root, ...commands, timeoutMs, backoffMs };
 }

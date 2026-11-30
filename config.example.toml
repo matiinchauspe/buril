@@ -26,6 +26,11 @@ root = "/path/to/memory"
 # than this is taken over as stale. Optional: 300 when absent, room for a cold-start model call.
 timeout = 300
 
+# Seconds before a save retries a topic whose pass failed, doubling with each failure in a row up to
+# 64 times this, so an expired login stops costing the timeout on every save. A success resets it;
+# `buril consolidate` ignores it. Optional: 60 when absent.
+backoff = 60
+
 # Runs when every pending entry only adds (no `supersedes`, `retracts` or `corrects`): appending a
 # claim to a page is work the smallest model does well, and most saves are this.
 small = 'claude -p --model haiku --tools "" --setting-sources "" --strict-mcp-config --disable-slash-commands --no-session-persistence --output-format json'

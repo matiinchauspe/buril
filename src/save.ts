@@ -3,6 +3,7 @@ import path from "node:path";
 import { loadConfig } from "./config";
 import { spawnConsolidator } from "./consolidate";
 import { validateFile } from "./entry";
+import { backoffLeft } from "./failures";
 import { ENTRY_TYPES, projectFault, RELATIONS, scalar, topicFault, type Relation } from "./format";
 import { entryIds, resolveId } from "./ids";
 import { mintUlid } from "./ulid";
@@ -112,6 +113,13 @@ export function runSave(home: string, input: SaveInput): { file: string } | { fa
   const file = path.join(config.root, relative);
   mkdirSync(path.dirname(file), { recursive: true });
   writeFileSync(file, text, { flag: "wx" });
-  if (!input.session && config.small && config.large) spawnConsolidator(home, input.project, input.topic!);
+  if (
+    !input.session &&
+    config.small &&
+    config.large &&
+    backoffLeft(home, input.project, input.topic!, config.backoffMs) === 0
+  ) {
+    spawnConsolidator(home, input.project, input.topic!);
+  }
   return { file };
 }

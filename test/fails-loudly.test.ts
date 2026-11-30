@@ -53,7 +53,7 @@ describe("a hung or failing consolidator", () => {
     for (const dir of [home, root, work]) rmSync(dir, { recursive: true, force: true });
   });
 
-  test("a command that never exits is killed at the timeout, the page stays, and the next save consolidates", async () => {
+  test("a command that never exits is killed at the timeout, the page stays, and the next save past the backoff consolidates", async () => {
     await saveQuietly("First");
     config(GOOD, "timeout = 5\n");
     expect((await runCli(["consolidate", "--project", "pehuapack", "--topic", "stock"], { home })).exitCode).toBe(0);
@@ -79,7 +79,8 @@ describe("a hung or failing consolidator", () => {
       }
     }, "the hung command's child to die");
 
-    config(GOOD, "timeout = 5\n");
+    config(GOOD, "timeout = 5\nbackoff = 0.1\n");
+    await Bun.sleep(100);
     const third = await runCli([...SAVE, "--title", "Third"], { home, stdin: "Third body.\n" });
     expect(third.exitCode).toBe(0);
     await waitFor(() => /sources: \[.*,.*,.*\]/.test(readFileSync(page(), "utf8")), "the next save to consolidate all three");
@@ -136,13 +137,17 @@ describe("a hung or failing consolidator", () => {
     expect(doctor.stdout).not.toContain("pending");
   });
 
-  test("doctor accepts a config with no timeout and refuses one that is not a positive number", async () => {
+  test("doctor accepts a config with no timeout and refuses a timeout or backoff that is not a positive number", async () => {
     config(GOOD);
     expect((await runCli(["doctor"], { home })).exitCode).toBe(0);
     config(GOOD, "timeout = 0\n");
     const doctor = await runCli(["doctor"], { home });
     expect(doctor.exitCode).toBe(1);
     expect(doctor.stdout).toContain("timeout");
+    config(GOOD, "backoff = -1\n");
+    const backoff = await runCli(["doctor"], { home });
+    expect(backoff.exitCode).toBe(1);
+    expect(backoff.stdout).toContain("backoff");
   });
 });
 
