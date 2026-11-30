@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { type Config } from "./config";
 import { parseFrontmatter, validateFile } from "./entry";
-import { RELATIONS } from "./format";
+import { RELATIONS, scalar } from "./format";
 import { acquireTopicLock } from "./lock";
 import { homeEnv } from "./paths";
 
@@ -202,14 +202,17 @@ async function runCommand(command: string, prompt: string): Promise<string> {
 }
 
 /** hasBridge is from the scan before the model call; re-check on disk so a field added meanwhile is not overwritten. */
-function fillBridge(file: string, words: string[]): void {
+function fillBridge(root: string, file: string, words: string[]): void {
   const text = readFileSync(file, "utf8");
   const parsed = parseFrontmatter(text);
   if (typeof parsed === "string" || parsed.data.keywords_es !== undefined) return;
   const match = /^---(\r?\n)([\s\S]*?)(\r?\n)---/.exec(text);
   if (!match) return;
   const end = match[0].length - 3 - match[3]!.length;
-  writeAtomic(file, `${text.slice(0, end)}${match[3]}keywords_es: [${words.join(", ")}]${text.slice(end)}`);
+  const filled = `${text.slice(0, end)}${match[3]}keywords_es: [${words.map(scalar).join(", ")}]${text.slice(end)}`;
+  // An invalid fill would silently drop the entry from later passes.
+  if (validateFile(path.relative(root, file), filled).length) return;
+  writeAtomic(file, filled);
 }
 
 export function splitBridge(answer: string): { page: string; bridges: Map<string, string[]> } {
@@ -245,7 +248,7 @@ async function lockedPass(config: Config, project: string, topic: string): Promi
     writeAtomic(file, renderPage(project, topic, entries.map((e) => e.id), body));
     updateIndex(config.root, project, topic, entries.length);
     // Only entries the prompt listed as missing a bridge are filled: a model that names another id gets nothing written.
-    for (const e of entries) if (!e.hasBridge && bridges.has(e.id)) fillBridge(e.file, bridges.get(e.id)!);
+    for (const e of entries) if (!e.hasBridge && bridges.has(e.id)) fillBridge(config.root, e.file, bridges.get(e.id)!);
     return pending.length;
   } finally {
     lock.release();

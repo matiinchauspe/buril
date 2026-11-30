@@ -3,7 +3,7 @@ import path from "node:path";
 import { loadConfig } from "./config";
 import { spawnConsolidator } from "./consolidate";
 import { validateFile } from "./entry";
-import { ENTRY_TYPES, RELATIONS, type Relation } from "./format";
+import { ENTRY_TYPES, RELATIONS, scalar, type Relation } from "./format";
 import { mintUlid } from "./ulid";
 
 export interface SaveInput {
@@ -19,15 +19,6 @@ export interface SaveInput {
   relations: Partial<Record<Relation, string[]>>;
   keywordsEs: string[];
   see?: string;
-}
-
-const RESERVED = /^(true|false|null|yes|no|on|off|y|n)$/i;
-
-/** Plain when YAML would read it back as the same string, quoted otherwise; JSON strings are valid YAML. */
-function scalar(value: string): string {
-  return /^\p{L}[\p{L}\p{N} _.;()/+'-]*$/u.test(value) && !RESERVED.test(value) && value === value.trim()
-    ? value
-    : JSON.stringify(value);
 }
 
 function isoWithOffset(date: Date): string {

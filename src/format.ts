@@ -129,3 +129,12 @@ id that is not an entry, each with the file and the fault. A search hit on an en
 a relation shows \`corrected by <id>\`.
 `;
 }
+
+const RESERVED = /^(true|false|null|yes|no|on|off|y|n)$/i;
+
+/** Plain when YAML would read it back as the same string, quoted otherwise; JSON strings are valid YAML. */
+export function scalar(value: string): string {
+  return /^\p{L}[\p{L}\p{N} _.;()/+'-]*$/u.test(value) && !RESERVED.test(value) && value === value.trim()
+    ? value
+    : JSON.stringify(value);
+}

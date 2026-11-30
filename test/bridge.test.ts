@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { parseFrontmatter } from "../src/entry";
 import { mintUlid } from "../src/ulid";
 import { runCli, tempDir } from "./support/cli";
 
@@ -74,6 +75,67 @@ describe("the consolidator fills a missing Spanish bridge", () => {
 
     expect(readFileSync(keptFile, "utf8")).toBe(before);
     expect(readFileSync(missingFile, "utf8")).toContain("keywords_es: [stock, reserva, venta]");
+  });
+
+  function stubWords(line: string): void {
+    const script = path.join(work, "words.sh");
+    writeFileSync(
+      script,
+      `#!/bin/sh\nids=$(sed -n 's/^Ids: //p' | tr -d ',')\nprintf 'Page text.\\n\\n<!-- keywords_es -->\\n'; for id in $ids; do printf '%s: %s\\n' "$id" '${line}'; done\n`,
+    );
+    chmodSync(script, 0o755);
+    writeFileSync(path.join(home, "config.toml"), `root = ${JSON.stringify(root)}\n\n[consolidator]\nsmall = "${script}"\nlarge = "${script}"\n`);
+  }
+
+  test("bridge words YAML would read as another type are filled as the strings they were", async () => {
+    stubWords("2026, true, ~, null, - x, a: b, 1e3");
+    const file = put(mintUlid());
+
+    expect((await runCli(["consolidate", "--pending"], { home })).exitCode).toBe(0);
+
+    const parsed = parseFrontmatter(readFileSync(file, "utf8"));
+    if (typeof parsed === "string") throw new Error(parsed);
+    expect(parsed.data.keywords_es).toEqual(["2026", "true", "~", "null", "- x", "a b", "1e3"]);
+    expect((await runCli(["doctor"], { home })).exitCode).toBe(0);
+  });
+
+  test("a filled entry stays in its topic's next pass, in the prompt and in sources", async () => {
+    const script = path.join(work, "capture.sh");
+    const seen = path.join(work, "prompt.txt");
+    writeFileSync(
+      script,
+      `#!/bin/sh\ntee '${seen}' > /tmp/buril-capture-in.$$ \nids=$(sed -n 's/^Ids: //p' '${seen}' | tr -d ',')\nrm -f /tmp/buril-capture-in.$$\nprintf 'Page text.\\n\\n<!-- keywords_es -->\\n'; for id in $ids; do printf '%s: 2026, true\\n' "$id"; done\n`,
+    );
+    chmodSync(script, 0o755);
+    writeFileSync(path.join(home, "config.toml"), `root = ${JSON.stringify(root)}\n\n[consolidator]\nsmall = "${script}"\nlarge = "${script}"\n`);
+    const first = mintUlid();
+    put(first);
+    await runCli(["consolidate", "--pending"], { home });
+    const second = mintUlid();
+    put(second);
+
+    await runCli(["consolidate", "--pending"], { home });
+
+    expect(readFileSync(seen, "utf8")).toContain(first);
+    const page = readFileSync(path.join(root, "pehuapack", "stock.md"), "utf8");
+    expect(page).toMatch(new RegExp(`sources:[\\s\\S]*${first}[\\s\\S]*${second}`));
+  });
+
+  test("a fill whose result would not validate leaves the entry byte-identical", async () => {
+    const file = put(mintUlid());
+    const script = path.join(work, "breaks.sh");
+    // The entry was valid at the scan; the model call lands after something broke it.
+    writeFileSync(
+      script,
+      `#!/bin/sh\nids=$(sed -n 's/^Ids: //p' | tr -d ',')\nsed 's/^type: discovery/type: bogus/' '${file}' > '${file}.tmp' && mv '${file}.tmp' '${file}'\nprintf 'Page text.\\n\\n<!-- keywords_es -->\\n'; for id in $ids; do printf '%s: stock\\n' "$id"; done\n`,
+    );
+    chmodSync(script, 0o755);
+    writeFileSync(path.join(home, "config.toml"), `root = ${JSON.stringify(root)}\n\n[consolidator]\nsmall = "${script}"\nlarge = "${script}"\n`);
+
+    await runCli(["consolidate", "--pending"], { home });
+
+    expect(readFileSync(file, "utf8")).not.toContain("keywords_es");
+    expect(readFileSync(file, "utf8")).toContain("type: bogus");
   });
 
   test("a model that appends no bridge leaves the entries as they were", async () => {
