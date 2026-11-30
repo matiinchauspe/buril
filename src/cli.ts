@@ -21,7 +21,9 @@ const USAGE = `usage:
   buril save --summary --project <p> --title <title> --agent <agent> [...]   (a session summary)
   buril search <query> [--project <p>] [--limit <n>]
   buril consolidate --pending | --project <p> --topic <t>
-  buril migrate engram --db <engram.db>            (one-off: every observation becomes an entry or a session file)
+  buril migrate engram --db <engram.db> [--known a,b] [--keep a/b,c]
+                                                   (one-off: every observation becomes an entry or a session file;
+                                                    --known adds project names beyond engram's, --keep leaves a key prefix in its project)
   buril migrate wiki --dir <wiki folder> --project <p>   (one-off: its raw.md becomes entries)`;
 
 const SWEEP_FAILURES_IN_A_ROW = 3;
@@ -171,10 +173,10 @@ async function main(argv: string[]): Promise<number> {
       const [source, ...args] = rest;
       const { values } = parseArgs({
         args,
-        options: { db: { type: "string" }, dir: { type: "string" }, project: { type: "string" } },
+        options: { db: { type: "string" }, dir: { type: "string" }, project: { type: "string" }, known: { type: "string" }, keep: { type: "string" } },
       });
       let result;
-      if (source === "engram" && values.db) result = migrateEngram(home, values.db);
+      if (source === "engram" && values.db) result = migrateEngram(home, values.db, { known: list(values.known), keep: list(values.keep) });
       else if (source === "wiki" && values.dir && values.project) result = migrateWiki(home, values.dir, values.project);
       else return fail(USAGE);
       if ("fault" in result) return fail(result.fault);
