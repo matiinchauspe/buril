@@ -53,7 +53,7 @@ export function slugify(title: string): string {
   return slug || "entry";
 }
 
-function render(input: SaveInput, id: string, created: string): string {
+export function render(input: SaveInput, id: string, created: string): string {
   const source = [`agent: ${scalar(input.agent)}`];
   if (input.model) source.push(`model: ${scalar(input.model)}`);
   if (input.sessionId) source.push(`session: ${scalar(input.sessionId)}`);

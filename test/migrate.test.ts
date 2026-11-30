@@ -1,0 +1,230 @@
+import { Database } from "bun:sqlite";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { chmodSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import path from "node:path";
+import { parseFrontmatter } from "../src/entry";
+import { runCli, tempDir } from "./support/cli";
+
+type Row = [type: string, title: string, content: string, project: string, topic: string | null, created: string];
+
+const ROWS: Row[] = [
+  ["decision", "Reservation lowers stock", "The reservation movement lowers stock.", "yunque", "pehuapack/stock", "2026-09-01 10:00:00"],
+  ["learning", "A learning", "Body of a learning.", "reservee", null, "2026-09-01 10:00:00"],
+  ["feedback", "Terse replies", "He wants short answers.", "reservee", "preference/tone", "2026-10-02 23:59:59"],
+  ["feature", "A feature", "Body of a feature.", "reservee", "sdd/some-change/tasks", "2026-10-03 00:00:01"],
+  ["project", "A project note", "Body of a project note.", "yunque", "index/oops", "2026-10-03 00:00:02"],
+  ["manual", "", "", "minchauspe-dev", null, "2026-04-11 12:31:45"],
+  ["manual", "", "Has a body but no title.", "minchauspe-dev", null, "2026-04-12 12:31:45"],
+  ["session_summary", "Session summary: reservee", "## Goal\nFix the navbar.", "reservee", null, "2026-10-04 09:00:00"],
+  ["session_summary", "Session summary: reservee", "", "reservee", null, "2026-10-04 09:01:00"],
+  ["bugfix", "A bugfix with: a colon and \"quotes\"", "Body.", "reservee", "rudy/ticket-43", "2026-10-05 09:00:00"],
+];
+
+function engramDb(file: string, rows: Row[] = ROWS): void {
+  const db = new Database(file);
+  db.exec(`CREATE TABLE observations (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, session_id TEXT NOT NULL, type TEXT NOT NULL, title TEXT NOT NULL,
+    content TEXT NOT NULL, project TEXT, topic_key TEXT, created_at TEXT NOT NULL, deleted_at TEXT)`);
+  const insert = db.prepare("INSERT INTO observations (session_id, type, title, content, project, topic_key, created_at) VALUES (?,?,?,?,?,?,?)");
+  for (const [type, title, content, project, topic, created] of rows) insert.run("3e6c0042-aaaa", type, title, content, project, topic, created);
+  db.close();
+}
+
+function filesUnder(dir: string): string[] {
+  return readdirSync(dir, { recursive: true, withFileTypes: true })
+    .filter((d) => d.isFile() && d.name.endsWith(".md"))
+    .map((d) => path.relative(dir, path.join(d.parentPath, d.name)));
+}
+
+function front(root: string, relative: string): Record<string, unknown> {
+  const parsed = parseFrontmatter(readFileSync(path.join(root, relative), "utf8"));
+  if (typeof parsed === "string") throw new Error(parsed);
+  return parsed.data;
+}
+
+describe("buril migrate", () => {
+  let home: string;
+  let root: string;
+  let work: string;
+  let db: string;
+
+  beforeEach(async () => {
+    home = tempDir("home");
+    root = tempDir("root");
+    work = tempDir("work");
+    db = path.join(work, "engram.db");
+    await runCli(["init", "--root", root], { home });
+  });
+
+  afterEach(() => {
+    for (const dir of [home, root, work]) rmSync(dir, { recursive: true, force: true });
+  });
+
+  test("engram: types map, blank ones are dropped by name, sessions go to sessions/, every file passes doctor", async () => {
+    engramDb(db);
+    const run = await runCli(["migrate", "engram", "--db", db], { home });
+    expect(run.exitCode).toBe(0);
+    expect(run.stdout).toContain("10 in");
+    expect(run.stdout).toContain("entries written   6");
+    expect(run.stdout).toContain("sessions written  1");
+    expect(run.stdout).toContain("engram #6 (manual): empty title");
+    expect(run.stdout).toContain("engram #7 (manual): empty title");
+    expect(run.stdout).toContain("engram #9 (session_summary): empty body");
+    expect(run.stdout).toContain("reconciled: 10 in = 10 out");
+
+    const files = filesUnder(root);
+    const entries = files.filter((f) => f.split(path.sep)[1] === "entries");
+    const sessions = files.filter((f) => f.split(path.sep)[1] === "sessions");
+    expect(entries).toHaveLength(6);
+    expect(sessions).toHaveLength(1);
+
+    const byTitle = new Map(entries.map((f) => [String(front(root, f).title), front(root, f)]));
+    expect(byTitle.get("A learning")?.type).toBe("discovery");
+    expect(byTitle.get("Terse replies")?.type).toBe("preference");
+    expect(byTitle.get("A feature")?.type).toBe("decision");
+    expect(byTitle.get("A project note")?.type).toBe("discovery");
+    expect(byTitle.get("Reservation lowers stock")?.type).toBe("decision");
+    for (const data of byTitle.values()) expect(data.source).toEqual({ agent: "engram", model: "unknown", session: "3e6c0042-aaaa" });
+    expect(byTitle.get("A bugfix with: a colon and \"quotes\"")?.topic).toBe("rudy");
+
+    const session = front(root, sessions[0]!);
+    expect(session.type).toBeUndefined();
+    expect(session.topic).toBeUndefined();
+    expect(path.basename(sessions[0]!)).toMatch(/^[0-7][0-9A-HJKMNP-TV-Z]{25}\.md$/);
+
+    const doctor = await runCli(["doctor"], { home });
+    expect(doctor.exitCode).toBe(0);
+    expect(doctor.stdout).toContain("7 file(s) checked");
+  });
+
+  test("engram: topic is the first path segment of the key, general without one, and never a reserved name", async () => {
+    engramDb(db);
+    await runCli(["migrate", "engram", "--db", db], { home });
+    const topics = new Map(filesUnder(root).filter((f) => f.includes("entries")).map((f) => [String(front(root, f).title), front(root, f).topic]));
+    expect(topics.get("Reservation lowers stock")).toBe("pehuapack");
+    expect(topics.get("Terse replies")).toBe("preference");
+    expect(topics.get("A feature")).toBe("sdd");
+    expect(topics.get("A learning")).toBe("general");
+    expect(topics.get("A project note")).toBe("index-notes");
+  });
+
+  test("engram: an observation keeps its UTC time, which also picks the YYYY/MM folder", async () => {
+    engramDb(db);
+    await runCli(["migrate", "engram", "--db", db], { home });
+    const terse = filesUnder(root).find((f) => front(root, f).title === "Terse replies")!;
+    expect(front(root, terse).created).toBe("2026-10-02T23:59:59Z");
+    expect(terse.split(path.sep).slice(2, 4)).toEqual(["2026", "10"]);
+  });
+
+  test("engram: a second run adds nothing and says so", async () => {
+    engramDb(db);
+    await runCli(["migrate", "engram", "--db", db], { home });
+    const before = filesUnder(root).sort();
+    const again = await runCli(["migrate", "engram", "--db", db], { home });
+    expect(again.exitCode).toBe(0);
+    expect(again.stdout).toContain("already present   7");
+    expect(again.stdout).toContain("entries written   0");
+    expect(filesUnder(root).sort()).toEqual(before);
+  });
+
+  test("engram: the source database is never modified", async () => {
+    engramDb(db);
+    const before = readFileSync(db);
+    const run = await runCli(["migrate", "engram", "--db", db], { home });
+    expect(run.exitCode).toBe(0);
+    expect(Buffer.compare(readFileSync(db), before)).toBe(0);
+    expect(readdirSync(work).sort()).toEqual(["engram.db"]);
+  });
+
+  test("engram: a missing database is one error line and writes nothing", async () => {
+    const run = await runCli(["migrate", "engram", "--db", path.join(work, "nope.db")], { home });
+    expect(run.exitCode).toBe(1);
+    expect(run.stderr).toContain("no engram database");
+    expect(filesUnder(root)).toEqual([]);
+  });
+
+  describe("wiki", () => {
+    const RAW = [
+      "# raw",
+      "",
+      "## [2026-09-09] mvp-venta | CARTEL: the old record is not in this file",
+      "",
+      "# mvp-venta",
+      "",
+      "## 2026-09-09 — a subsection that belongs to the body",
+      "",
+      "Text of the first digest.",
+      "",
+      "## [2026-11-06] stock | Five types of movement",
+      "",
+      "The reservation lowers stock.",
+      "",
+      "## [2026-11-06] stock | Sixth type",
+      "",
+      "A cancellation release.",
+      "",
+      "## [2026-11-07] checkout | An empty one",
+      "",
+    ].join("\n");
+
+    function wiki(): string {
+      const dir = path.join(work, "pehuapack");
+      Bun.spawnSync(["mkdir", "-p", dir]);
+      writeFileSync(path.join(dir, "raw.md"), RAW);
+      return dir;
+    }
+
+    test("each dated heading is an entry, its subsections stay in the body, and doctor passes", async () => {
+      const run = await runCli(["migrate", "wiki", "--dir", wiki(), "--project", "pehuapack"], { home });
+      expect(run.exitCode).toBe(0);
+      expect(run.stdout).toContain("4 in");
+      expect(run.stdout).toContain("entries written   3");
+      expect(run.stdout).toContain("[2026-11-07] checkout | An empty one: empty body");
+      expect(run.stdout).toContain("reconciled: 4 in = 4 out");
+
+      const files = filesUnder(root);
+      expect(files).toHaveLength(3);
+      const first = files.find((f) => String(front(root, f).title).startsWith("CARTEL"))!;
+      expect(front(root, first).topic).toBe("mvp-venta");
+      expect(front(root, first).source).toEqual({ agent: "wiki", model: "unknown" });
+      expect(readFileSync(path.join(root, first), "utf8")).toContain("## 2026-09-09 — a subsection that belongs to the body");
+
+      expect((await runCli(["doctor"], { home })).exitCode).toBe(0);
+    });
+
+    test("two entries of one day keep file order in their ULIDs", async () => {
+      await runCli(["migrate", "wiki", "--dir", wiki(), "--project", "pehuapack"], { home });
+      const stock = filesUnder(root).filter((f) => front(root, f).topic === "stock").sort();
+      expect(stock.map((f) => front(root, f).title)).toEqual(["Five types of movement", "Sixth type"]);
+    });
+
+    test("a folder with no raw.md is an error", async () => {
+      const run = await runCli(["migrate", "wiki", "--dir", work, "--project", "pehuapack"], { home });
+      expect(run.exitCode).toBe(1);
+      expect(run.stderr).toContain("no raw.md");
+    });
+  });
+
+  test("consolidate --pending over the migrated set writes the pages and fills every bridge", async () => {
+    engramDb(db);
+    await runCli(["migrate", "engram", "--db", db], { home });
+
+    const script = path.join(work, "stub.sh");
+    writeFileSync(
+      script,
+      `#!/bin/sh\nids=$(sed -n 's/^Ids: //p' | tr -d ',')\nprintf 'Page text.\\n\\n<!-- keywords_es -->\\n'; for id in $ids; do printf '%s: memoria, nota\\n' "$id"; done\n`,
+    );
+    chmodSync(script, 0o755);
+    writeFileSync(path.join(home, "config.toml"), `root = ${JSON.stringify(root)}\n\n[consolidator]\nsmall = "${script}"\nlarge = "${script}"\n`);
+
+    const run = await runCli(["consolidate", "--pending"], { home });
+    expect(run.exitCode).toBe(0);
+
+    const entries = filesUnder(root).filter((f) => f.split(path.sep)[1] === "entries");
+    for (const f of entries) expect(front(root, f).keywords_es).toEqual(["memoria", "nota"]);
+    expect(readFileSync(path.join(root, "reservee", "index.md"), "utf8")).toContain("[general](general.md)");
+    expect(readFileSync(path.join(root, "yunque", "pehuapack.md"), "utf8")).toContain("Page text.");
+    expect((await runCli(["doctor"], { home })).exitCode).toBe(0);
+    expect(filesUnder(root).filter((f) => f.split(path.sep)[1] === "sessions")).toHaveLength(1);
+  });
+});

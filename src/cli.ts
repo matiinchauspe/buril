@@ -5,6 +5,7 @@ import { consolidateTopic, pendingTopics } from "./consolidate";
 import { runDoctor } from "./doctor";
 import { renderFormatDoc, RELATIONS } from "./format";
 import { runInit } from "./init";
+import { migrateEngram, migrateWiki, reconcile } from "./migrate";
 import { burilHome } from "./paths";
 import { runSave } from "./save";
 import { runSearch } from "./search";
@@ -18,7 +19,9 @@ const USAGE = `usage:
              [--supersedes|--retracts|--extends|--corrects <id,id>] [--body <text> | body on stdin]
   buril save --summary --project <p> --title <title> --agent <agent> [...]   (a session summary)
   buril search <query> [--project <p>] [--limit <n>]
-  buril consolidate --pending | --project <p> --topic <t>`;
+  buril consolidate --pending | --project <p> --topic <t>
+  buril migrate engram --db <engram.db>            (one-off: every observation becomes an entry or a session file)
+  buril migrate wiki --dir <wiki folder> --project <p>   (one-off: its raw.md becomes entries)`;
 
 function fail(message: string): number {
   process.stderr.write(`${message}\n`);
@@ -141,6 +144,21 @@ async function main(argv: string[]): Promise<number> {
         }
       }
       return failed ? 1 : 0;
+    }
+    case "migrate": {
+      const [source, ...args] = rest;
+      const { values } = parseArgs({
+        args,
+        options: { db: { type: "string" }, dir: { type: "string" }, project: { type: "string" } },
+      });
+      let result;
+      if (source === "engram" && values.db) result = migrateEngram(home, values.db);
+      else if (source === "wiki" && values.dir && values.project) result = migrateWiki(home, values.dir, values.project);
+      else return fail(USAGE);
+      if ("fault" in result) return fail(result.fault);
+      const { text, balanced } = reconcile(source === "engram" ? values.db! : `${values.project}/raw.md`, result.tally);
+      process.stdout.write(text);
+      return balanced ? 0 : 1;
     }
     default:
       return fail(USAGE);
