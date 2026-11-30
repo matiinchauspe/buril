@@ -5,7 +5,7 @@ import { type Config } from "./config";
 import { parseFrontmatter, validateFile } from "./entry";
 import { RELATIONS, scalar } from "./format";
 import { acquireTopicLock } from "./lock";
-import { burilHome, homeEnv } from "./paths";
+import { bridgeMissesDir, burilHome, homeEnv } from "./paths";
 
 export interface TopicEntry {
   id: string;
@@ -92,14 +92,14 @@ export function pendingFor(entries: TopicEntry[], sources: Set<string>): TopicEn
   return entries.filter((e) => !sources.has(e.id));
 }
 
-/** Kept beside the page, not in the entries, which never change after save. */
-function missesPath(root: string, project: string, topic: string): string {
-  return path.join(root, project, ".bridge-misses", `${topic}.json`);
+/** Miss counts live in $BURIL_HOME, not the synced memory root; losing one only costs a retry. */
+function missesPath(home: string, project: string, topic: string): string {
+  return path.join(bridgeMissesDir(home), `${encodeURIComponent(project)}+${encodeURIComponent(topic)}.json`);
 }
 
-function readMisses(root: string, project: string, topic: string): Record<string, number> {
+function readMisses(home: string, project: string, topic: string): Record<string, number> {
   try {
-    const data: unknown = JSON.parse(readFileSync(missesPath(root, project, topic), "utf8"));
+    const data: unknown = JSON.parse(readFileSync(missesPath(home, project, topic), "utf8"));
     return typeof data === "object" && data !== null && !Array.isArray(data) ? (data as Record<string, number>) : {};
   } catch {
     return {};
@@ -299,14 +299,15 @@ interface Pass {
 
 /** `asked` keeps one invocation from asking for the same entry again on its next pass. */
 async function lockedPass(config: Config, project: string, topic: string, asked: Set<string>): Promise<Pass | null> {
-  const lock = acquireTopicLock(project, topic, burilHome(), config.timeoutMs + LOCK_GRACE_MS);
+  const home = burilHome();
+  const lock = acquireTopicLock(project, topic, home, config.timeoutMs + LOCK_GRACE_MS);
   if (!lock) return null;
   try {
     const entries = entriesByTopic(config.root, project).get(topic) ?? [];
     const file = pagePath(config.root, project, topic);
     const page = readPage(file);
     const pending = pendingFor(entries, page.sources);
-    const misses = readMisses(config.root, project, topic);
+    const misses = readMisses(home, project, topic);
     const unasked = bridgeWork(entries, misses).filter((e) => !asked.has(e.id));
     if (pending.length === 0 && unasked.length === 0) return { consumed: 0, gaveUp: [] };
     // Bridges are asked only for entries shown; the bridge-only pass that follows covers the rest.
@@ -329,7 +330,7 @@ async function lockedPass(config: Config, project: string, topic: string, asked:
       misses[e.id] = (misses[e.id] ?? 0) + 1;
       if (misses[e.id]! >= MAX_BRIDGE_MISSES) gaveUp.push(e.id);
     }
-    if (wanted.some((e) => misses[e.id] !== undefined)) writeAtomic(missesPath(config.root, project, topic), JSON.stringify(misses));
+    if (wanted.some((e) => misses[e.id] !== undefined)) writeAtomic(missesPath(home, project, topic), JSON.stringify(misses));
     return { consumed: pending.length, gaveUp };
   } finally {
     lock.release();
@@ -367,21 +368,21 @@ export interface TopicBacklog {
   bridges: number;
 }
 
-export function backlog(root: string): TopicBacklog[] {
+export function backlog(root: string, home: string): TopicBacklog[] {
   const out: TopicBacklog[] = [];
   for (const project of readdirSync(root, { withFileTypes: true })) {
     if (!project.isDirectory() || project.name.startsWith(".")) continue;
     for (const [topic, entries] of entriesByTopic(root, project.name)) {
       const pending = pendingFor(entries, readPage(pagePath(root, project.name, topic)).sources).length;
-      const bridges = bridgeWork(entries, readMisses(root, project.name, topic)).length;
+      const bridges = bridgeWork(entries, readMisses(home, project.name, topic)).length;
       if (pending > 0 || bridges > 0) out.push({ project: project.name, topic, pending, bridges });
     }
   }
   return out;
 }
 
-export function pendingTopics(root: string): [string, string][] {
-  return backlog(root).map((b) => [b.project, b.topic]);
+export function pendingTopics(root: string, home: string): [string, string][] {
+  return backlog(root, home).map((b) => [b.project, b.topic]);
 }
 
 /** The compiled binary is its own entry; a source run needs `bun run <cli.ts>`. */

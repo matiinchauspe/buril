@@ -131,7 +131,7 @@ async function main(argv: string[]): Promise<number> {
       const config = loadConfig(home);
       if ("fault" in config) return fail(config.fault);
       const targets: [string, string][] = values.pending
-        ? pendingTopics(config.root)
+        ? pendingTopics(config.root, home)
         : values.project && values.topic
           ? [[values.project, values.topic]]
           : [];

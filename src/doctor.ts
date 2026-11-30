@@ -33,7 +33,7 @@ const RECENT_FAILURES = 5;
 
 /** Not faults: a topic is pending right after every save, and an old failure is history, so neither fails the exit code. */
 function consolidatorNotes(home: string, root: string): string[] {
-  const notes = backlog(root).map(
+  const notes = backlog(root, home).map(
     (b) => `consolidator: ${b.project}/${b.topic} has ${b.pending} pending entries${b.bridges ? `, ${b.bridges} without a bridge` : ""}`,
   );
   for (const line of recentFailures(home, RECENT_FAILURES)) notes.push(`consolidator failure: ${line}`);

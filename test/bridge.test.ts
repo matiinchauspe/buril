@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { parseFrontmatter } from "../src/entry";
 import { mintUlid } from "../src/ulid";
@@ -208,5 +208,21 @@ describe("the consolidator fills a missing Spanish bridge", () => {
     expect(modelCalls()).toBe(3);
     expect(outputs.filter((o) => o.includes(id))).toHaveLength(1);
     expect(outputs[2]).toContain(`no bridge for ${id}`);
+  });
+
+  test("a sweep that misses a bridge leaves only Markdown in the root and counts the miss under BURIL_HOME", async () => {
+    const script = path.join(work, "never.sh");
+    writeFileSync(script, "#!/bin/sh\ncat >/dev/null\nprintf 'Page text.\\n'\n");
+    chmodSync(script, 0o755);
+    writeFileSync(path.join(home, "config.toml"), `root = ${JSON.stringify(root)}\n\n[consolidator]\nsmall = "${script}"\nlarge = "${script}"\n`);
+    const id = mintUlid();
+    put(id);
+
+    expect((await runCli(["consolidate", "--pending"], { home })).exitCode).toBe(0);
+
+    const everything = (dir: string): string[] =>
+      readdirSync(dir, { recursive: true, withFileTypes: true }).filter((d) => d.isFile()).map((d) => path.join(d.parentPath, d.name));
+    expect(everything(root).filter((f) => !f.endsWith(".md"))).toEqual([]);
+    expect(everything(home).filter((f) => readFileSync(f, "utf8").includes(id))).toHaveLength(1);
   });
 });

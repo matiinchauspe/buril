@@ -25,3 +25,7 @@ export function logPath(home: string = burilHome()): string {
 export function locksDir(home: string = burilHome()): string {
   return path.join(home, "locks");
 }
+
+export function bridgeMissesDir(home: string = burilHome()): string {
+  return path.join(home, "bridge-misses");
+}
