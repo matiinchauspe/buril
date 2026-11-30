@@ -151,7 +151,7 @@ describe("buril migrate", () => {
       "",
       "# mvp-venta",
       "",
-      "## 2026-09-09 — a subsection that belongs to the body",
+      "### a subsection that belongs to the body",
       "",
       "Text of the first digest.",
       "",
@@ -187,7 +187,7 @@ describe("buril migrate", () => {
       const first = files.find((f) => String(front(root, f).title).startsWith("CARTEL"))!;
       expect(front(root, first).topic).toBe("mvp-venta");
       expect(front(root, first).source).toEqual({ agent: "wiki", model: "unknown" });
-      expect(readFileSync(path.join(root, first), "utf8")).toContain("## 2026-09-09 — a subsection that belongs to the body");
+      expect(readFileSync(path.join(root, first), "utf8")).toContain("### a subsection that belongs to the body");
 
       expect((await runCli(["doctor"], { home })).exitCode).toBe(0);
     });
@@ -196,6 +196,82 @@ describe("buril migrate", () => {
       await runCli(["migrate", "wiki", "--dir", wiki(), "--project", "pehuapack"], { home });
       const stock = filesUnder(root).filter((f) => front(root, f).topic === "stock").sort();
       expect(stock.map((f) => front(root, f).title)).toEqual(["Five types of movement", "Sixth type"]);
+    });
+
+    function rawIn(name: string, lines: string[]): string {
+      const dir = path.join(work, name);
+      Bun.spawnSync(["mkdir", "-p", dir]);
+      writeFileSync(path.join(dir, "raw.md"), lines.join("\n"));
+      return dir;
+    }
+
+    test("every ## heading is an entry or a named drop whatever its form, and none stays in another body", async () => {
+      const dir = rawIn("mixed", [
+        "# raw",
+        "",
+        "## [2026-11-01] stock | Bracketed with topic",
+        "",
+        "Body one.",
+        "",
+        "## 2026-11-23, comma form",
+        "",
+        "Body two.",
+        "",
+        "## 2026-11-24 — dash form: with a colon",
+        "",
+        "Body three.",
+        "",
+        "## [2026-11-25] bracketed without topic",
+        "",
+        "Body four.",
+        "",
+        "## No date at all",
+        "",
+        "Body five.",
+        "",
+        "## 2026-11-26 — empty one",
+        "",
+      ]);
+      const run = await runCli(["migrate", "wiki", "--dir", dir, "--project", "mixed"], { home });
+      expect(run.exitCode).toBe(0);
+      expect(run.stdout).toContain("6 in");
+      expect(run.stdout).toContain("entries written   5");
+      expect(run.stdout).toContain("mixed/raw.md:23 ## 2026-11-26 — empty one: empty body");
+      expect(run.stdout).toContain("reconciled: 6 in = 6 out");
+
+      const files = filesUnder(root);
+      expect(files.map((f) => String(front(root, f).title)).sort()).toEqual(
+        ["Bracketed with topic", "No date at all", "bracketed without topic", "comma form", "dash form: with a colon"].sort(),
+      );
+      for (const f of files) expect(readFileSync(path.join(root, f), "utf8")).not.toMatch(/^## /m);
+      const undated = files.find((f) => front(root, f).title === "No date at all")!;
+      expect(front(root, undated).created).toBe("2026-11-25T12:00:01Z");
+      expect((await runCli(["doctor"], { home })).exitCode).toBe(0);
+    });
+
+    test("a heading with no date and none before it is dropped by line number", async () => {
+      const dir = rawIn("undated", ["# raw", "", "## Nothing dated yet", "", "Body.", "", "## [2026-11-01] stock | Dated", "", "Body."]);
+      const run = await runCli(["migrate", "wiki", "--dir", dir, "--project", "undated"], { home });
+      expect(run.exitCode).toBe(0);
+      expect(run.stdout).toContain("undated/raw.md:3 ## Nothing dated yet: no date in the heading or before it");
+      expect(run.stdout).toContain("reconciled: 2 in = 2 out");
+      expect(filesUnder(root)).toHaveLength(1);
+    });
+
+    test("a pre-existing file with different content is a fault, not already present", async () => {
+      const dir = rawIn("clash", ["## [2026-11-01] stock | One", "", "Body one.", "", "## [2026-11-02] stock | Two", "", "Body two."]);
+      await runCli(["migrate", "wiki", "--dir", dir, "--project", "clash"], { home });
+      const files = filesUnder(root).sort();
+      expect(files).toHaveLength(2);
+      writeFileSync(path.join(root, files[0]!), "someone else wrote this\n");
+
+      const again = await runCli(["migrate", "wiki", "--dir", dir, "--project", "clash"], { home });
+      expect(again.exitCode).toBe(1);
+      expect(again.stdout).toContain("already present   1");
+      expect(again.stdout).toContain(`conflicts with a file of different content`);
+      expect(again.stdout).toContain(files[0]!);
+      expect(again.stdout).toContain("NOT RECONCILED");
+      expect(readFileSync(path.join(root, files[0]!), "utf8")).toBe("someone else wrote this\n");
     });
 
     test("a folder with no raw.md is an error", async () => {

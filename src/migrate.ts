@@ -19,6 +19,7 @@ export interface Tally {
   sessions: number;
   existing: number;
   dropped: Dropped[];
+  faults: string[];
 }
 
 export type MigrateResult = { tally: Tally } | { fault: string };
@@ -50,7 +51,7 @@ function derivedUlid(ms: number, seed: string): string {
 }
 
 function emptyTally(): Tally {
-  return { read: 0, entries: 0, sessions: 0, existing: 0, dropped: [] };
+  return { read: 0, entries: 0, sessions: 0, existing: 0, dropped: [], faults: [] };
 }
 
 interface Place {
@@ -75,14 +76,18 @@ function place(root: string, tally: Tally, { input, ms, seed, label }: Place): v
   }
   const file = path.join(root, relative);
   mkdirSync(path.dirname(file), { recursive: true });
+  let fresh = true;
   try {
     writeFileSync(file, text, { flag: "wx" });
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-    tally.existing++;
-    return;
+    fresh = false;
   }
-  if (input.session) tally.sessions++;
+  // Counted from what the disk holds, so a file someone else left at this name is a fault, not a migrated entry.
+  if (!existsSync(file) || readFileSync(file, "utf8") !== text) {
+    tally.faults.push(`${label}: ${relative} conflicts with a file of different content`);
+  } else if (!fresh) tally.existing++;
+  else if (input.session) tally.sessions++;
   else tally.entries++;
 }
 
@@ -124,8 +129,8 @@ function readObservations(dbFile: string): Observation[] | string {
 }
 
 /**
- * Every observation lands as an entry or a session file, or is named in `dropped`: `read` always
- * equals the sum, which is the reconciliation. `manual` has no mapping: the only ones are
+ * Every observation lands as an entry or a session file, or is named in `dropped`; `reconcile` must
+ * balance `read` against that sum, with no faults. `manual` has no mapping: the only ones are
  * empty-title, which the blank-title rule drops; a titled one would be named in `dropped`, not guessed.
  */
 export function migrateEngram(home: string, dbFile: string): MigrateResult {
@@ -173,9 +178,22 @@ export function migrateEngram(home: string, dbFile: string): MigrateResult {
   return { tally };
 }
 
-const WIKI_HEADING = /^## \[(\d{4}-\d{2}-\d{2})\] ([^|]+?) \| (.+)$/;
+const WIKI_HEADING = /^## (.*)$/;
+const BRACKETED = /^\[(\d{4}-\d{2}-\d{2})\] (?:([^|]+?) \| )?(.+)$/;
+const PLAIN = /^(\d{4}-\d{2}-\d{2})(?:,| [—–-]) (.+)$/;
 
-/** A date has no clock time, so same-day entries sit a second apart to keep file order. */
+function parseHeading(text: string): { date: string | null; topic: string; title: string } {
+  const bracketed = BRACKETED.exec(text);
+  if (bracketed) return { date: bracketed[1]!, topic: bracketed[2] ?? "", title: bracketed[3]! };
+  const dated = PLAIN.exec(text);
+  if (dated) return { date: dated[1]!, topic: "", title: dated[2]! };
+  return { date: null, topic: "", title: text };
+}
+
+/**
+ * A heading with no date takes the previous section's: the file is chronological. A date has no
+ * clock time, so same-day entries sit a second apart to keep file order.
+ */
 export function migrateWiki(home: string, wikiDir: string, project: string): MigrateResult {
   const config = loadConfig(home);
   if ("fault" in config) return { fault: config.fault };
@@ -184,12 +202,13 @@ export function migrateWiki(home: string, wikiDir: string, project: string): Mig
   const projectName = plain(project);
   if (projectName === "") return { fault: `"${project}" is not a usable project name` };
 
-  const sections: { date: string; topic: string; title: string; body: string[] }[] = [];
+  const sections: { line: number; text: string; date: string | null; topic: string; title: string; body: string[] }[] = [];
   const tally = emptyTally();
   const preface: string[] = [];
-  for (const line of readFileSync(file, "utf8").split("\n")) {
+  const lines = readFileSync(file, "utf8").split("\n");
+  for (const [index, line] of lines.entries()) {
     const heading = WIKI_HEADING.exec(line);
-    if (heading) sections.push({ date: heading[1]!, topic: heading[2]!, title: heading[3]!, body: [] });
+    if (heading) sections.push({ line: index + 1, text: heading[1]!, ...parseHeading(heading[1]!), body: [] });
     else if (sections.length) sections[sections.length - 1]!.body.push(line);
     else preface.push(line);
   }
@@ -199,11 +218,18 @@ export function migrateWiki(home: string, wikiDir: string, project: string): Mig
   }
 
   const perDay = new Map<string, number>();
+  let lastDate: string | null = null;
   for (const section of sections) {
     tally.read++;
-    const n = perDay.get(section.date) ?? 0;
-    perDay.set(section.date, n + 1);
-    const label = `${projectName}/raw.md [${section.date}] ${section.topic} | ${section.title}`;
+    const label = `${projectName}/raw.md:${section.line} ## ${section.text}`;
+    const date: string | null = section.date ?? lastDate;
+    if (date === null) {
+      tally.dropped.push({ source: label, reason: "no date in the heading or before it" });
+      continue;
+    }
+    lastDate = date;
+    const n = perDay.get(date) ?? 0;
+    perDay.set(date, n + 1);
     const body = section.body.join("\n").trim();
     if (body === "") {
       tally.dropped.push({ source: label, reason: "empty body" });
@@ -222,8 +248,8 @@ export function migrateWiki(home: string, wikiDir: string, project: string): Mig
         relations: {},
         keywordsEs: [],
       },
-      ms: Date.parse(`${section.date}T12:00:00Z`) + n * 1000,
-      seed: `wiki:${projectName}:${section.date}:${n}:${section.title}`,
+      ms: Date.parse(`${date}T12:00:00Z`) + n * 1000,
+      seed: `wiki:${projectName}:${date}:${n}:${section.title}`,
       label,
     });
   }
@@ -232,6 +258,7 @@ export function migrateWiki(home: string, wikiDir: string, project: string): Mig
 
 export function reconcile(source: string, tally: Tally): { text: string; balanced: boolean } {
   const out = tally.entries + tally.sessions + tally.existing + tally.dropped.length;
+  const balanced = out === tally.read && tally.faults.length === 0;
   const lines = [
     `${source}: ${tally.read} in`,
     `  entries written   ${tally.entries}`,
@@ -239,7 +266,9 @@ export function reconcile(source: string, tally: Tally): { text: string; balance
     `  already present   ${tally.existing}`,
     `  dropped           ${tally.dropped.length}`,
     ...tally.dropped.map((d) => `    ${d.source}: ${d.reason}`),
-    out === tally.read ? `reconciled: ${tally.read} in = ${out} out` : `NOT RECONCILED: ${tally.read} in, ${out} out`,
+    `  faults            ${tally.faults.length}`,
+    ...tally.faults.map((f) => `    ${f}`),
+    balanced ? `reconciled: ${tally.read} in = ${out} out` : `NOT RECONCILED: ${tally.read} in, ${out} out, ${tally.faults.length} fault(s)`,
   ];
-  return { text: `${lines.join("\n")}\n`, balanced: out === tally.read };
+  return { text: `${lines.join("\n")}\n`, balanced };
 }
