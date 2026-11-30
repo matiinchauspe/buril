@@ -4,7 +4,7 @@ import { loadConfig } from "./config";
 import { consolidateTopic, pendingTopics } from "./consolidate";
 import { runDoctor } from "./doctor";
 import { logFailure } from "./failures";
-import { projectFault, renderFormatDoc, RELATIONS, topicFault } from "./format";
+import { projectFault, RELATION_LABELS, renderFormatDoc, RELATIONS, topicFault } from "./format";
 import { runInit } from "./init";
 import { migrateEngram, migrateWiki, reconcile } from "./migrate";
 import { burilHome } from "./paths";
@@ -116,8 +116,9 @@ async function main(argv: string[]): Promise<number> {
       if ("fault" in result) return fail(result.fault);
       for (const hit of result) {
         process.stdout.write(`${hit.kind}\t${hit.project}\t${hit.id.slice(0, 8)}\t${hit.title}\n  ${hit.file}\n`);
-        if (hit.correctedBy.length) {
-          process.stdout.write(`  corrected by ${hit.correctedBy.map((id) => id.slice(0, 8)).join(", ")}\n`);
+        for (const relation of RELATIONS) {
+          const ids = hit.namedBy.filter((n) => n.relation === relation).map((n) => n.by.slice(0, 8));
+          if (ids.length) process.stdout.write(`  ${RELATION_LABELS[relation]} ${ids.join(", ")}\n`);
         }
       }
       return 0;

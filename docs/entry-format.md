@@ -85,4 +85,4 @@ carries no `type` and no `topic`, and is never consolidated into a page.
 
 `buril doctor` reports a missing or broken config, every malformed entry and every relation that names an
 id that is not an entry, each with the file and the fault. A search hit on an entry that another one names under
-a relation shows `corrected by <id>`.
+a relation shows who names it and how: `superseded by <id>`, `retracted by <id>`, `extended by <id>`, `corrected by <id>`.

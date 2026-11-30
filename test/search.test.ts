@@ -1,3 +1,4 @@
+import { Database } from "bun:sqlite";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -120,19 +121,55 @@ describe("buril search", () => {
     expect(bare.stderr).toContain("buril init");
   });
 
-  test.each(["supersedes", "retracts", "extends", "corrects"])("a hit on an entry named by %s shows who names it", async (relation) => {
+  const saveNaming = async (relation: string, target: string, title = "Newer") =>
+    path
+      .basename(
+        (
+          await runCli([...SAVE, "--type", "decision", "--topic", "stock", "--title", title, `--${relation}`, target], {
+            home,
+            stdin: "A change.\n",
+          })
+        ).stdout.trim(),
+      )
+      .slice(0, 26);
+
+  test.each([
+    ["supersedes", "superseded by"],
+    ["retracts", "retracted by"],
+    ["extends", "extended by"],
+    ["corrects", "corrected by"],
+  ])("a hit on an entry named by %s shows %s and no other label", async (relation, label) => {
     const old = await saveEntry("Old claim", "stock", "The old claim about zucchini.\n");
-    const oldId = path.basename(old).slice(0, 26);
-    const newer = await runCli(
-      [...SAVE, "--type", "decision", "--topic", "stock", "--title", "Newer", `--${relation}`, oldId],
-      { home, stdin: "A change.\n" },
-    );
-    const newerId = path.basename(newer.stdout.trim()).slice(0, 26);
+    const newerId = await saveNaming(relation, path.basename(old).slice(0, 26));
 
     const out = await search("zucchini");
     expect(out).toContain(old);
-    expect(out).toContain(`corrected by ${newerId.slice(0, 8)}`);
-    expect(await search("Newer")).not.toContain("corrected by");
+    expect(out).toContain(`${label} ${newerId.slice(0, 8)}`);
+    expect(out.match(/ by /g)).toHaveLength(1);
+    expect(await search("Newer")).not.toContain(" by ");
+  });
+
+  test("an entry named by two later entries under different relations shows both labels", async () => {
+    const old = await saveEntry("Old claim", "stock", "The old claim about zucchini.\n");
+    const oldId = path.basename(old).slice(0, 26);
+    const extender = await saveNaming("extends", oldId, "Extender");
+    const corrector = await saveNaming("corrects", oldId, "Corrector");
+
+    const labels = (await search("zucchini")).split("\n").filter((l) => l.includes(" by "));
+    expect(labels).toEqual([`  extended by ${extender.slice(0, 8)}`, `  corrected by ${corrector.slice(0, 8)}`]);
+  });
+
+  test("an index built before relations carried their name is rebuilt, not misread", async () => {
+    const old = await saveEntry("Old claim", "stock", "The old claim about zucchini.\n");
+    const extender = await saveNaming("extends", path.basename(old).slice(0, 26));
+    await search("zucchini");
+    const db = new Database(path.join(home, "index.sqlite"));
+    db.run("ALTER TABLE relations DROP COLUMN relation");
+    db.close();
+
+    const out = await search("zucchini");
+    expect(out).toContain(`extended by ${extender.slice(0, 8)}`);
+    expect(out).not.toContain("corrected by");
   });
 
   test("a relation survives the index being rebuilt and goes when the corrector is deleted", async () => {

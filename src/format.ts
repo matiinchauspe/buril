@@ -16,6 +16,13 @@ export type EntryType = (typeof ENTRY_TYPES)[number];
 export const RELATIONS = ["supersedes", "retracts", "extends", "corrects"] as const;
 export type Relation = (typeof RELATIONS)[number];
 
+export const RELATION_LABELS: Record<Relation, string> = {
+  supersedes: "superseded by",
+  retracts: "retracted by",
+  extends: "extended by",
+  corrects: "corrected by",
+};
+
 export type Kind = "entry" | "session";
 
 export interface FieldSpec {
@@ -138,7 +145,7 @@ ${fieldTable("session")}
 
 \`buril doctor\` reports a missing or broken config, every malformed entry and every relation that names an
 id that is not an entry, each with the file and the fault. A search hit on an entry that another one names under
-a relation shows \`corrected by <id>\`.
+a relation shows who names it and how: ${RELATIONS.map((r) => `\`${RELATION_LABELS[r]} <id>\``).join(", ")}.
 `;
 }
 
