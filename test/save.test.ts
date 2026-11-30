@@ -4,7 +4,7 @@ import path from "node:path";
 import { parseFrontmatter } from "../src/entry";
 import { ENTRY_TYPES } from "../src/format";
 import { ULID_PATTERN } from "../src/ulid";
-import { runCli, tempDir } from "./support/cli";
+import { initWithoutModel, runCli, tempDir } from "./support/cli";
 
 const BASE = ["save", "--project", "pehuapack", "--topic", "stock", "--agent", "claude-code"];
 
@@ -15,7 +15,7 @@ describe("buril save", () => {
   beforeEach(async () => {
     home = tempDir("home");
     root = tempDir("root");
-    await runCli(["init", "--root", root], { home });
+    await initWithoutModel(home, root);
   });
 
   afterEach(() => {

@@ -24,7 +24,7 @@ describe("per-topic lock", () => {
     const script = path.join(work, "stub.sh");
     writeFileSync(script, `#!/bin/sh\ncat >> "${work}/prompts.txt"\n${body}\nprintf 'A page.\\n'\n`);
     chmodSync(script, 0o755);
-    writeFileSync(path.join(home, "config.toml"), `root = "${root}"\n\n[consolidator]\ncommand = "${script}"\n`);
+    writeFileSync(path.join(home, "config.toml"), `root = "${root}"\n\n[consolidator]\nsmall = "${script}"\nlarge = "${script}"\n`);
   }
 
   const serialBody = (): string =>

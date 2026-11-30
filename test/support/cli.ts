@@ -1,4 +1,4 @@
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -35,4 +35,13 @@ export async function runCli(
 
 export function tempDir(label: string): string {
   return mkdtempSync(path.join(tmpdir(), `buril-${label}-`));
+}
+
+/** A save launches the configured command in the background; `init` configures real `claude`. */
+export async function initWithoutModel(home: string, root: string): Promise<void> {
+  await runCli(["init", "--root", root], { home });
+  writeFileSync(
+    path.join(home, "config.toml"),
+    `root = ${JSON.stringify(root)}\n\n[consolidator]\nsmall = "cat >/dev/null; exit 1"\nlarge = "cat >/dev/null; exit 1"\n`,
+  );
 }

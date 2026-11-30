@@ -97,6 +97,6 @@ export function runSave(home: string, input: SaveInput): { file: string } | { fa
   const file = path.join(config.root, relative);
   mkdirSync(path.dirname(file), { recursive: true });
   writeFileSync(file, text, { flag: "wx" });
-  if (!input.session && config.consolidatorCommand) spawnConsolidator(home, input.project, input.topic!);
+  if (!input.session && config.small && config.large) spawnConsolidator(home, input.project, input.topic!);
   return { file };
 }

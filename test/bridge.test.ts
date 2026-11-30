@@ -20,7 +20,7 @@ describe("the consolidator fills a missing Spanish bridge", () => {
       : answer;
     writeFileSync(script, `#!/bin/sh\nids=$(sed -n 's/^Ids: //p' | tr -d ',')\n${body}\n`);
     chmodSync(script, 0o755);
-    writeFileSync(path.join(home, "config.toml"), `root = ${JSON.stringify(root)}\n\n[consolidator]\ncommand = "${script}"\n`);
+    writeFileSync(path.join(home, "config.toml"), `root = ${JSON.stringify(root)}\n\n[consolidator]\nsmall = "${script}"\nlarge = "${script}"\n`);
   }
 
   function put(id: string, extra = ""): string {
@@ -80,7 +80,7 @@ describe("the consolidator fills a missing Spanish bridge", () => {
     const script = path.join(work, "plain.sh");
     writeFileSync(script, "#!/bin/sh\ncat >/dev/null\nprintf 'Page text.\\n'\n");
     chmodSync(script, 0o755);
-    writeFileSync(path.join(home, "config.toml"), `root = ${JSON.stringify(root)}\n\n[consolidator]\ncommand = "${script}"\n`);
+    writeFileSync(path.join(home, "config.toml"), `root = ${JSON.stringify(root)}\n\n[consolidator]\nsmall = "${script}"\nlarge = "${script}"\n`);
     const file = put(mintUlid());
     const before = readFileSync(file, "utf8");
 

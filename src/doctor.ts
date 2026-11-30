@@ -31,6 +31,14 @@ export function runDoctor(home: string): { faults: Fault[]; checked: number } {
   if ("fault" in config) return { faults: [{ where: "config", problem: config.fault }], checked: 0 };
 
   const faults: Fault[] = [];
+  for (const key of ["small", "large"] as const) {
+    if (config[key] === undefined) {
+      faults.push({
+        where: "config",
+        problem: `no \`[consolidator] ${key}\` command; the consolidator picks between a \`small\` and a \`large\` model`,
+      });
+    }
+  }
   let checked = 0;
   for (const project of readdirSync(config.root)) {
     if (project.startsWith(".") || !statSync(path.join(config.root, project)).isDirectory()) continue;

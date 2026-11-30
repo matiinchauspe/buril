@@ -28,8 +28,23 @@ describe("buril consolidate", () => {
       `#!/bin/sh\ncat >> "${work}/prompts.txt"\nenv > "${work}/env.txt"\necho run >> "${work}/calls.txt"\nsleep ${delaySeconds}\nprintf 'Reservation lowers stock.\\n'\n`,
     );
     chmodSync(script, 0o755);
-    writeFileSync(path.join(home, "config.toml"), `root = ${JSON.stringify(root)}\n\n[consolidator]\ncommand = "${script}"\n`);
+    writeFileSync(path.join(home, "config.toml"), `root = ${JSON.stringify(root)}\n\n[consolidator]\nsmall = "${script}"\nlarge = "${script}"\n`);
   }
+
+  function stubPair(): void {
+    for (const size of ["small", "large"]) {
+      const script = path.join(work, `${size}.sh`);
+      writeFileSync(script, `#!/bin/sh\ncat >> "${work}/prompts-${size}.txt"\necho ${size} >> "${work}/ran.txt"\nprintf 'Page by ${size}.\\n'\n`);
+      chmodSync(script, 0o755);
+    }
+    writeFileSync(
+      path.join(home, "config.toml"),
+      `root = ${JSON.stringify(root)}\n\n[consolidator]\nsmall = ${JSON.stringify(path.join(work, "small.sh"))}\nlarge = ${JSON.stringify(path.join(work, "large.sh"))}\n`,
+    );
+  }
+
+  const ran = (): string[] =>
+    existsSync(path.join(work, "ran.txt")) ? readFileSync(path.join(work, "ran.txt"), "utf8").trim().split("\n") : [];
 
   const calls = (): number =>
     existsSync(path.join(work, "calls.txt")) ? readFileSync(path.join(work, "calls.txt"), "utf8").trim().split("\n").length : 0;
@@ -166,6 +181,14 @@ describe("buril consolidate", () => {
     expect(args).not.toContain("--bare");
     expect(readFileSync(path.join(work, "cwd-entries.txt"), "utf8").trim()).toBe("0");
     expect(readFileSync(path.join(work, "cwd.txt"), "utf8").trim()).not.toContain(root);
+
+    const id = path.basename(saved.stdout.trim()).slice(0, 26);
+    await runCli([...SAVE, "--topic", "stock", "--title", "A correction", "--corrects", id], {
+      home,
+      stdin: "Fixed.\n",
+      env: { PATH: `${bin}:${process.env.PATH}` },
+    });
+    await waitFor(() => readFileSync(path.join(work, "args.txt"), "utf8").includes("--model sonnet"), "the large default");
   });
 
   test("an envelope reporting an error is a failed run, not a page", async () => {
@@ -174,6 +197,61 @@ describe("buril consolidate", () => {
     const swept = await runCli(["consolidate", "--pending"], { home });
     expect(swept.exitCode).toBe(1);
     expect(swept.stderr).toContain("Not logged in");
+    expect(existsSync(page)).toBe(false);
+  });
+
+  test("a pending entry that supersedes, retracts or corrects runs the large command; extends and plain run the small one", async () => {
+    stubPair();
+    const base = mintUlid();
+    handWrite(base, "stock", "Base");
+    expect((await runCli(["consolidate", "--pending"], { home })).exitCode).toBe(0);
+    expect(ran()).toEqual(["small"]);
+
+    for (const [relation, expected] of [["extends", "small"], ["supersedes", "large"], ["retracts", "large"], ["corrects", "large"]] as const) {
+      rmSync(path.join(work, "ran.txt"), { force: true });
+      const saved = await runCli([...SAVE, "--topic", "stock", "--title", `Via ${relation}`, `--${relation}`, base], { home, stdin: "A change.\n" });
+      expect(saved.exitCode).toBe(0);
+      await waitFor(() => ran().length === 1, `the ${relation} pass`);
+      expect(ran()).toEqual([expected]);
+      await waitFor(() => readFileSync(page, "utf8").includes(`Page by ${expected}.`) && existsSync(index), "the page");
+    }
+  });
+
+  test("the large command runs only while a corrective entry is pending, not for a later plain one", async () => {
+    stubPair();
+    const base = mintUlid();
+    handWrite(base, "stock", "Base");
+    const corrective = await runCli([...SAVE, "--topic", "stock", "--title", "Correction", "--corrects", base], { home, stdin: "x\n" });
+    expect(corrective.exitCode).toBe(0);
+    await waitFor(() => ran().length >= 1 && existsSync(page), "the corrective pass");
+    await waitFor(() => readFileSync(page, "utf8").includes("Page by large."), "the large page");
+
+    rmSync(path.join(work, "ran.txt"), { force: true });
+    await runCli([...SAVE, "--topic", "stock", "--title", "Plain"], { home, stdin: "plain\n" });
+    await waitFor(() => ran().length === 1, "the plain pass");
+    expect(ran()).toEqual(["small"]);
+  });
+
+  test("the prompt carries the relation and the id it names, so the page can apply it", async () => {
+    stubPair();
+    const old = mintUlid();
+    handWrite(old, "stock", "Old claim");
+    await runCli(["consolidate", "--pending"], { home });
+    const saved = await runCli([...SAVE, "--topic", "stock", "--title", "Fix", "--corrects", old], { home, stdin: "The claim was off by one.\n" });
+    expect(saved.exitCode).toBe(0);
+    await waitFor(() => existsSync(page) && readFileSync(page, "utf8").includes("Page by large."), "the large pass");
+    const prompt = readFileSync(path.join(work, "prompts-large.txt"), "utf8");
+    expect(prompt).toContain(`relations: corrects ${old}`);
+    expect(prompt).toContain(`### ${old}`);
+    expect(prompt).toContain("The claim was off by one.");
+  });
+
+  test("a config missing either command makes consolidate fail without writing a page", async () => {
+    writeFileSync(path.join(home, "config.toml"), `root = ${JSON.stringify(root)}\n\n[consolidator]\nsmall = "cat"\n`);
+    handWrite(mintUlid(), "stock", "Doomed");
+    const swept = await runCli(["consolidate", "--pending"], { home });
+    expect(swept.exitCode).toBe(1);
+    expect(swept.stderr).toContain("small");
     expect(existsSync(page)).toBe(false);
   });
 

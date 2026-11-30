@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { runCli, tempDir } from "./support/cli";
+import { initWithoutModel, runCli, tempDir } from "./support/cli";
 
 const SAVE = ["save", "--project", "pehuapack", "--agent", "claude-code"];
 
@@ -12,7 +12,7 @@ describe("buril search", () => {
   beforeEach(async () => {
     home = tempDir("home");
     root = tempDir("root");
-    await runCli(["init", "--root", root], { home });
+    await initWithoutModel(home, root);
   });
 
   afterEach(() => {

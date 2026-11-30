@@ -23,10 +23,10 @@ describe("buril init and doctor on the config", () => {
     expect(init.exitCode).toBe(0);
     const config = readFileSync(path.join(home, "config.toml"), "utf8");
     expect(config).toContain(`root = ${JSON.stringify(root)}`);
-    const parsed = parse(config) as { consolidator: { command: string } };
-    expect(parsed.consolidator.command).toBe(
-      'claude -p --model haiku --tools "" --setting-sources "" --strict-mcp-config --disable-slash-commands --no-session-persistence --output-format json',
-    );
+    const parsed = parse(config) as { consolidator: { small: string; large: string } };
+    const trimmed = '--tools "" --setting-sources "" --strict-mcp-config --disable-slash-commands --no-session-persistence --output-format json';
+    expect(parsed.consolidator.small).toBe(`claude -p --model haiku ${trimmed}`);
+    expect(parsed.consolidator.large).toBe(`claude -p --model sonnet ${trimmed}`);
 
     const doctor = await runCli(["doctor"], { home });
     expect(doctor.exitCode).toBe(0);
@@ -51,6 +51,20 @@ describe("buril init and doctor on the config", () => {
     const doctor = await runCli(["doctor"], { home });
     expect(doctor.exitCode).toBe(1);
     expect(doctor.stdout).toContain("no config");
+  });
+
+  test("doctor reports a config missing either command of the small/large pair", async () => {
+    for (const [present, missing] of [["small", "large"], ["large", "small"]] as const) {
+      writeFileSync(path.join(home, "config.toml"), `root = ${JSON.stringify(root)}\n\n[consolidator]\n${present} = "cat"\n`);
+      const doctor = await runCli(["doctor"], { home });
+      expect(doctor.exitCode).toBe(1);
+      expect(doctor.stdout).toContain(`no \`[consolidator] ${missing}\` command`);
+      expect(doctor.stdout).not.toContain(`no \`[consolidator] ${present}\``);
+    }
+    writeFileSync(path.join(home, "config.toml"), `root = ${JSON.stringify(root)}\n`);
+    const bare = await runCli(["doctor"], { home });
+    expect(bare.stdout).toContain("[consolidator] small");
+    expect(bare.stdout).toContain("[consolidator] large");
   });
 
   test("doctor names a config that is not valid TOML", async () => {

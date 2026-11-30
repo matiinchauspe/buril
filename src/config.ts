@@ -2,9 +2,11 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import { parse } from "smol-toml";
 import { configPath } from "./paths";
 
+/** Optional so a root-only config still searches and saves; doctor reports a missing command. */
 export interface Config {
   root: string;
-  consolidatorCommand?: string;
+  small?: string;
+  large?: string;
 }
 
 /** Returns the fault instead of throwing: `doctor` reports it, other commands print it as one stderr line. */
@@ -21,12 +23,18 @@ export function loadConfig(home: string): Config | { fault: string } {
   if (typeof root !== "string" || root.trim() === "") return { fault: `${file} has no \`root\` string` };
   if (!existsSync(root) || !statSync(root).isDirectory()) return { fault: `root ${root} is not a directory` };
   const consolidator = table.consolidator;
-  const command =
+  const section =
     typeof consolidator === "object" && consolidator !== null && !Array.isArray(consolidator)
-      ? (consolidator as Record<string, unknown>).command
-      : undefined;
-  if (command !== undefined && (typeof command !== "string" || command.trim() === "")) {
-    return { fault: `${file} has a \`[consolidator] command\` that is not a non-empty string` };
+      ? (consolidator as Record<string, unknown>)
+      : {};
+  const commands: { small?: string; large?: string } = {};
+  for (const key of ["small", "large"] as const) {
+    const command = section[key];
+    if (command === undefined) continue;
+    if (typeof command !== "string" || command.trim() === "") {
+      return { fault: `${file} has a \`[consolidator] ${key}\` that is not a non-empty string` };
+    }
+    commands[key] = command;
   }
-  return { root, consolidatorCommand: command };
+  return { root, ...commands };
 }
