@@ -1,7 +1,8 @@
 import { Database } from "bun:sqlite";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { mintUlid } from "../src/ulid";
 import { initWithoutModel, runCli, tempDir } from "./support/cli";
 
 const SAVE = ["save", "--project", "pehuapack", "--agent", "claude-code"];
@@ -121,6 +122,52 @@ describe("buril search", () => {
     expect(bare.stderr).toContain("buril init");
   });
 
+  const rootIds = (): string[] =>
+    (readdirSync(root, { recursive: true }) as string[])
+      .filter((f) => /\/(entries|sessions)\//.test(`/${f}`) && f.endsWith(".md"))
+      .map((f) => path.basename(f).slice(0, 26));
+
+  const shortOf = (id: string): string => {
+    const others = rootIds().filter((other) => other !== id);
+    let length = 8;
+    while (others.some((other) => other.startsWith(id.slice(0, length)))) length++;
+    return id.slice(0, length);
+  };
+
+  const handWrite = (id: string, title: string, body: string, relation = ""): string => {
+    const file = path.join(root, "pehuapack", "entries", "2026", "11", `${id}-hand-written.md`);
+    mkdirSync(path.dirname(file), { recursive: true });
+    writeFileSync(file, `---\nid: ${id}\ntitle: ${title}\n${relation}---\n${body}\n`);
+    return file;
+  };
+
+  test("two entries saved within the same second print different short ids, of 8 characters at least", async () => {
+    const second = Math.floor(Date.UTC(2026, 10, 30, 12) / 1024) * 1024;
+    const first = mintUlid(second, new Uint8Array(10).fill(1));
+    const twin = mintUlid(second + 400, new Uint8Array(10).fill(2));
+    expect(twin.slice(0, 8)).toBe(first.slice(0, 8));
+    handWrite(first, "First quince", "quince one.");
+    handWrite(twin, "Twin quince", "quince two.", `corrects: [${first}]\n`);
+
+    const lines = (await search("quince")).split("\n");
+    const printed = (title: string) => lines.find((l) => l.endsWith(`\t${title}`))?.split("\t")[2];
+    const [a, b] = [printed("First quince"), printed("Twin quince")];
+    expect(a).toBeDefined();
+    expect(b).toBeDefined();
+    expect(a).not.toBe(b);
+    expect(a!.length).toBeGreaterThanOrEqual(8);
+    expect(first.startsWith(a!)).toBe(true);
+    expect(twin.startsWith(b!)).toBe(true);
+    expect(lines).toContain(`  corrected by ${b}`);
+  });
+
+  test("an entry no other id shares 8 characters with prints exactly 8", async () => {
+    const lone = mintUlid(Date.UTC(2026, 0, 1));
+    handWrite(lone, "Lone quince", "quince alone.");
+    handWrite(mintUlid(Date.UTC(2026, 5, 1)), "Other", "nothing here.");
+    expect(await search("quince")).toContain(`\t${lone.slice(0, 8)}\tLone quince`);
+  });
+
   const saveNaming = async (relation: string, target: string, title = "Newer") =>
     path
       .basename(
@@ -144,7 +191,7 @@ describe("buril search", () => {
 
     const out = await search("zucchini");
     expect(out).toContain(old);
-    expect(out).toContain(`${label} ${newerId.slice(0, 8)}`);
+    expect(out).toContain(`${label} ${shortOf(newerId)}`);
     expect(out.match(/ by /g)).toHaveLength(1);
     expect(await search("Newer")).not.toContain(" by ");
   });
@@ -155,8 +202,9 @@ describe("buril search", () => {
     const extender = await saveNaming("extends", oldId, "Extender");
     const corrector = await saveNaming("corrects", oldId, "Corrector");
 
-    const labels = (await search("zucchini")).split("\n").filter((l) => l.includes(" by "));
-    expect(labels).toEqual([`  extended by ${extender.slice(0, 8)}`, `  corrected by ${corrector.slice(0, 8)}`]);
+    const out = await search("zucchini");
+    const labels = out.split("\n").filter((l) => l.includes(" by "));
+    expect(labels).toEqual([`  extended by ${shortOf(extender)}`, `  corrected by ${shortOf(corrector)}`]);
   });
 
   test("an index built before relations carried their name is rebuilt, not misread", async () => {
@@ -168,7 +216,7 @@ describe("buril search", () => {
     db.close();
 
     const out = await search("zucchini");
-    expect(out).toContain(`extended by ${extender.slice(0, 8)}`);
+    expect(out).toContain(`extended by ${shortOf(extender)}`);
     expect(out).not.toContain("corrected by");
   });
 

@@ -4,6 +4,7 @@ import path from "node:path";
 import { loadConfig } from "./config";
 import { parseFrontmatter } from "./entry";
 import { RELATIONS, type Relation } from "./format";
+import { shortId } from "./ids";
 import { indexPath } from "./paths";
 
 export type HitKind = "entry" | "session" | "page";
@@ -12,9 +13,10 @@ export interface Hit {
   kind: HitKind;
   project: string;
   id: string;
+  short: string;
   title: string;
   file: string;
-  namedBy: { relation: Relation; by: string }[];
+  namedBy: { relation: Relation; by: string; short: string }[];
 }
 
 const STOPWORDS = new Set(
@@ -184,9 +186,14 @@ export function runSearch(
          ORDER BY bm25(docs, 4.0, 4.0, 1.0)
          LIMIT ?3`,
       )
-      .all(match, options.project ?? null, options.limit ?? 10) as Omit<Hit, "namedBy">[];
+      .all(match, options.project ?? null, options.limit ?? 10) as Omit<Hit, "short" | "namedBy">[];
+    const ids = (db.query("SELECT doc_id FROM docs WHERE kind != 'page'").all() as { doc_id: string }[]).map((r) => r.doc_id);
     const namers = db.query("SELECT relation, by_id AS by FROM relations WHERE target = ? ORDER BY by_id");
-    return rows.map((row) => ({ ...row, namedBy: namers.all(row.id) as Hit["namedBy"] }));
+    return rows.map((row) => ({
+      ...row,
+      short: shortId(row.id, ids),
+      namedBy: (namers.all(row.id) as Omit<Hit["namedBy"][number], "short">[]).map((n) => ({ ...n, short: shortId(n.by, ids) })),
+    }));
   } finally {
     db.close();
   }

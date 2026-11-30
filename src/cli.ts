@@ -17,7 +17,7 @@ const USAGE = `usage:
   buril format
   buril save --project <p> --type <type> --topic <t> --title <title> --agent <agent>
              [--model <m>] [--session-id <s>] [--keywords-es a,b,c] [--see <path>]
-             [--supersedes|--retracts|--extends|--corrects <id,id>] [--body <text> | body on stdin]
+             [--supersedes|--retracts|--extends|--corrects <id or prefix,...>] [--body <text> | body on stdin]
   buril save --summary --project <p> --title <title> --agent <agent> [...]   (a session summary)
   buril search <query> [--project <p>] [--limit <n>]
   buril consolidate --pending | --project <p> --topic <t>
@@ -115,9 +115,9 @@ async function main(argv: string[]): Promise<number> {
       const result = runSearch(home, positionals.join(" "), { project: values.project, limit });
       if ("fault" in result) return fail(result.fault);
       for (const hit of result) {
-        process.stdout.write(`${hit.kind}\t${hit.project}\t${hit.id.slice(0, 8)}\t${hit.title}\n  ${hit.file}\n`);
+        process.stdout.write(`${hit.kind}\t${hit.project}\t${hit.short}\t${hit.title}\n  ${hit.file}\n`);
         for (const relation of RELATIONS) {
-          const ids = hit.namedBy.filter((n) => n.relation === relation).map((n) => n.by.slice(0, 8));
+          const ids = hit.namedBy.filter((n) => n.relation === relation).map((n) => n.short);
           if (ids.length) process.stdout.write(`  ${RELATION_LABELS[relation]} ${ids.join(", ")}\n`);
         }
       }

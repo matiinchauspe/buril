@@ -4,6 +4,7 @@ import { loadConfig } from "./config";
 import { spawnConsolidator } from "./consolidate";
 import { validateFile } from "./entry";
 import { ENTRY_TYPES, projectFault, RELATIONS, scalar, topicFault, type Relation } from "./format";
+import { entryIds, resolveId } from "./ids";
 import { mintUlid } from "./ulid";
 
 export interface SaveInput {
@@ -64,6 +65,25 @@ export function render(input: SaveInput, id: string, created: string): string {
   return lines.join("\n");
 }
 
+function resolveRelations(
+  root: string,
+  named: SaveInput["relations"],
+): Partial<Record<Relation, string[]>> | { fault: string } {
+  if (!RELATIONS.some((r) => named[r]?.length)) return {};
+  const known = entryIds(root);
+  const resolved: Partial<Record<Relation, string[]>> = {};
+  for (const relation of RELATIONS) {
+    const ids: string[] = [];
+    for (const prefix of named[relation] ?? []) {
+      const found = resolveId(prefix, known);
+      if ("fault" in found) return { fault: `--${relation} ${found.fault}` };
+      ids.push(found.id);
+    }
+    resolved[relation] = ids;
+  }
+  return resolved;
+}
+
 /** Validating the rendered file before writing means `save` can never leave a file `doctor` rejects. */
 export function runSave(home: string, input: SaveInput): { file: string } | { fault: string } {
   const config = loadConfig(home);
@@ -73,6 +93,8 @@ export function runSave(home: string, input: SaveInput): { file: string } | { fa
   if (!input.session && !(ENTRY_TYPES as readonly string[]).includes(input.type ?? "")) {
     return { fault: `--type must be one of ${ENTRY_TYPES.join(", ")}` };
   }
+  const relations = resolveRelations(config.root, input.relations);
+  if ("fault" in relations) return relations;
 
   const now = new Date();
   const id = mintUlid(now.getTime());
@@ -82,7 +104,7 @@ export function runSave(home: string, input: SaveInput): { file: string } | { fa
   const folder = input.session ? "sessions" : "entries";
   const name = input.session ? `${id}.md` : `${id}-${slugify(input.title)}.md`;
   const relative = path.join(input.project, folder, year, month, name);
-  const text = render(input, id, created);
+  const text = render({ ...input, relations }, id, created);
 
   const faults = validateFile(relative, text);
   if (faults.length) return { fault: `not saved, the entry would be malformed: ${faults.join("; ")}` };

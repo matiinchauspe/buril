@@ -1,3 +1,4 @@
+import { SHORT_ID_MIN } from "./ids";
 import { ULID_PATTERN } from "./ulid";
 
 /** One source: `doctor` validates against these tables and `buril format` renders the document from them. */
@@ -110,7 +111,8 @@ names the older ids in a relation field.
 - \`<root>\` is the memory folder: \`root\` in \`$BURIL_HOME/config.toml\` (\`BURIL_HOME\` defaults to \`~/.buril\`).
 - \`<YYYY>/<MM>\` is the date of \`created\`. It is the only stable storage key: never folder by topic.
 - \`<ULID>\` is the entry's id: 26 characters of \`0123456789ABCDEFGHJKMNPQRSTVWXYZ\`, the first at most \`7\`.
-  Talk about an entry by its first 6-8 characters.
+  \`buril search\` prints it as its shortest prefix that no other id under the root shares, ${SHORT_ID_MIN} characters at
+  least; every relation flag of \`buril save\` takes that prefix and writes the full id.
 - \`<slug>\` is the title in lowercase ASCII words joined by \`-\`.
 
 ## Minting a ULID

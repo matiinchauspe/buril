@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { readdirSync, readFileSync, rmSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { parseFrontmatter } from "../src/entry";
 import { ENTRY_TYPES } from "../src/format";
-import { ULID_PATTERN } from "../src/ulid";
+import { mintUlid, ULID_PATTERN } from "../src/ulid";
 import { initWithoutModel, runCli, tempDir } from "./support/cli";
 
 const BASE = ["save", "--project", "pehuapack", "--topic", "stock", "--agent", "claude-code"];
@@ -67,6 +67,60 @@ describe("buril save", () => {
     expect(body.trim()).toBe("The reservation movement lowers stock.");
 
     expect((await runCli(["doctor"], { home })).exitCode).toBe(0);
+  });
+
+  const saveOlder = async (title: string) =>
+    path.basename((await runCli([...BASE, "--type", "decision", "--title", title], { home, stdin: `${title}.\n` })).stdout.trim()).slice(0, 26);
+
+  const handWrite = (id: string) => {
+    const file = path.join(root, "pehuapack", "entries", "2026", "11", `${id}-hand-written.md`);
+    mkdirSync(path.dirname(file), { recursive: true });
+    writeFileSync(file, `---\nid: ${id}\ntitle: Hand written\n---\nbody\n`);
+  };
+
+  test.each(["supersedes", "retracts", "extends", "corrects"])(
+    "--%s takes a unique prefix and writes the full id",
+    async (relation) => {
+      const older = await saveOlder("Older");
+      handWrite(mintUlid(Date.UTC(2020, 0, 1)));
+      const saved = await runCli([...BASE, "--type", "decision", "--title", "Newer", `--${relation}`, older.slice(0, 8)], {
+        home,
+        stdin: "Newer.\n",
+      });
+      expect(saved.stderr).toBe("");
+      expect(saved.exitCode).toBe(0);
+      const parsed = parseFrontmatter(readFileSync(saved.stdout.trim(), "utf8"));
+      if (typeof parsed === "string") throw new Error(parsed);
+      expect(parsed.data[relation]).toEqual([older]);
+    },
+  );
+
+  test("an ambiguous prefix is refused naming every match, and nothing is written", async () => {
+    const second = Math.floor(Date.UTC(2026, 10, 30, 12) / 1024) * 1024;
+    const a = mintUlid(second, new Uint8Array(10).fill(1));
+    const b = mintUlid(second + 300, new Uint8Array(10).fill(2));
+    handWrite(a);
+    handWrite(b);
+    const saved = await runCli([...BASE, "--type", "decision", "--title", "Newer", "--corrects", a.slice(0, 8)], {
+      home,
+      stdin: "Newer.\n",
+    });
+    expect(saved.exitCode).toBe(1);
+    expect(saved.stderr).toContain("--corrects");
+    expect(saved.stderr).toContain(a);
+    expect(saved.stderr).toContain(b);
+    expect(readdirSync(path.join(root, "pehuapack", "entries", "2026", "11"))).toHaveLength(2);
+  });
+
+  test("an unknown prefix, or a full id that is no entry, is refused", async () => {
+    await saveOlder("Older");
+    const session = await runCli(["save", "--summary", "--project", "pehuapack", "--title", "S", "--agent", "a", "--body", "s"], { home });
+    const sessionId = path.basename(session.stdout.trim()).slice(0, 26);
+    for (const target of ["7ZZZZZZZ", sessionId]) {
+      const saved = await runCli([...BASE, "--type", "decision", "--title", "Newer", "--extends", target], { home, stdin: "x\n" });
+      expect(saved.exitCode).toBe(1);
+      expect(saved.stderr).toContain(`--extends ${target} names no entry`);
+    }
   });
 
   test("accepts every type of the closed enum, and doctor passes on each", async () => {

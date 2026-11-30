@@ -33,6 +33,13 @@ describe("the entry format document", () => {
     for (const type of ENTRY_TYPES) expect(doc).toContain(type);
   });
 
+  test("the document describes the short id search prints and save takes", () => {
+    const doc = readFileSync(DOC, "utf8");
+    expect(doc).toContain("shortest prefix that no other id under the root shares, 8 characters at");
+    expect(doc).toContain("takes that prefix and writes the full id");
+    expect(doc).not.toContain("6-8 characters");
+  });
+
   test("an entry written by hand from the document's example passes doctor", async () => {
     const doc = readFileSync(DOC, "utf8");
     const example = /```markdown\n([\s\S]*?)```/.exec(doc)?.[1];
