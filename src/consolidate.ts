@@ -5,7 +5,7 @@ import { type Config } from "./config";
 import { parseFrontmatter, validateFile } from "./entry";
 import { RELATIONS, scalar } from "./format";
 import { acquireTopicLock } from "./lock";
-import { homeEnv } from "./paths";
+import { burilHome, homeEnv } from "./paths";
 
 export interface TopicEntry {
   id: string;
@@ -219,21 +219,42 @@ function pageFrom(out: string): string {
   return page;
 }
 
-async function runCommand(command: string, prompt: string): Promise<string> {
+/** A command can finish just under the timeout and the pass still writes, so the lock outlives it by this much. */
+const LOCK_GRACE_MS = 10_000;
+
+async function runCommand(command: string, prompt: string, timeoutMs: number): Promise<string> {
   // An empty cwd, so no project instructions file is picked up from where the child happens to run.
   const cwd = mkdtempSync(path.join(tmpdir(), "buril-consolidate-"));
+  let timer: Timer | undefined;
   try {
+    // Detached makes the shell a group leader, so the kill reaches what it started: a surviving
+    // grandchild would keep the pipes open and the read below would never finish.
     const proc = Bun.spawn(["sh", "-c", command], {
       cwd,
       env: cleanEnv(),
       stdin: new TextEncoder().encode(prompt),
       stdout: "pipe",
       stderr: "pipe",
+      detached: true,
     });
-    const [out, err, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
+    const timedOut = new Promise<"timeout">((resolve) => {
+      timer = setTimeout(() => {
+        try {
+          process.kill(-proc.pid, "SIGKILL");
+        } catch {
+          proc.kill("SIGKILL");
+        }
+        resolve("timeout");
+      }, timeoutMs);
+    });
+    const finished = Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
+    const result = await Promise.race([finished, timedOut]);
+    if (result === "timeout") throw new Error(`consolidator timed out after ${timeoutMs / 1000}s and was killed`);
+    const [out, err, code] = result;
     if (code !== 0) throw new Error(`consolidator exited ${code}: ${err.trim().split("\n").pop() ?? ""}`);
     return pageFrom(out);
   } finally {
+    clearTimeout(timer);
     rmSync(cwd, { recursive: true, force: true });
   }
 }
@@ -278,7 +299,7 @@ interface Pass {
 
 /** `asked` keeps one invocation from asking for the same entry again on its next pass. */
 async function lockedPass(config: Config, project: string, topic: string, asked: Set<string>): Promise<Pass | null> {
-  const lock = acquireTopicLock(project, topic);
+  const lock = acquireTopicLock(project, topic, burilHome(), config.timeoutMs + LOCK_GRACE_MS);
   if (!lock) return null;
   try {
     const entries = entriesByTopic(config.root, project).get(topic) ?? [];
@@ -292,7 +313,7 @@ async function lockedPass(config: Config, project: string, topic: string, asked:
     const shown = pending.length > 0 ? promptEntries(entries, pending, page.body) : unasked;
     const wanted = unasked.filter((e) => shown.includes(e));
     const command = pending.some((e) => e.rewrites) ? config.large : config.small;
-    const answer = await runCommand(command!, buildPrompt(project, topic, page.body, shown, wanted));
+    const answer = await runCommand(command!, buildPrompt(project, topic, page.body, shown, wanted), config.timeoutMs);
     const { page: body, bridges } = splitBridge(answer);
     if (body.trim() === "") throw new Error("consolidator printed no page");
     // With nothing pending the page already says what the entries say; only the bridges were asked for.
@@ -339,16 +360,28 @@ export async function consolidateTopic(config: Config, project: string, topic: s
   return { consumed, gaveUp };
 }
 
-export function pendingTopics(root: string): [string, string][] {
-  const out: [string, string][] = [];
+export interface TopicBacklog {
+  project: string;
+  topic: string;
+  pending: number;
+  bridges: number;
+}
+
+export function backlog(root: string): TopicBacklog[] {
+  const out: TopicBacklog[] = [];
   for (const project of readdirSync(root, { withFileTypes: true })) {
     if (!project.isDirectory() || project.name.startsWith(".")) continue;
     for (const [topic, entries] of entriesByTopic(root, project.name)) {
-      const pending = pendingFor(entries, readPage(pagePath(root, project.name, topic)).sources).length > 0;
-      if (pending || bridgeWork(entries, readMisses(root, project.name, topic)).length > 0) out.push([project.name, topic]);
+      const pending = pendingFor(entries, readPage(pagePath(root, project.name, topic)).sources).length;
+      const bridges = bridgeWork(entries, readMisses(root, project.name, topic)).length;
+      if (pending > 0 || bridges > 0) out.push({ project: project.name, topic, pending, bridges });
     }
   }
   return out;
+}
+
+export function pendingTopics(root: string): [string, string][] {
+  return backlog(root).map((b) => [b.project, b.topic]);
 }
 
 /** The compiled binary is its own entry; a source run needs `bun run <cli.ts>`. */

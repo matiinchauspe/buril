@@ -18,6 +18,10 @@ export function homeEnv(home: string): Record<string, string> {
   return { BURIL_HOME: home };
 }
 
+export function logPath(home: string = burilHome()): string {
+  return path.join(home, "consolidate.log");
+}
+
 export function locksDir(home: string = burilHome()): string {
   return path.join(home, "locks");
 }

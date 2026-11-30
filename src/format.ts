@@ -41,7 +41,19 @@ export const FIELDS: readonly FieldSpec[] = [
   { name: "see", kinds: ["entry", "session"], required: false, meaning: "a path outside memory where this knowledge now lives, e.g. `docs/adr/0007-x.md`" },
 ];
 
-export const NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+/** Lower case only: on a case-insensitive disk `Stock` and `stock` are one page. */
+export const NAME_PATTERN = /^[a-z0-9][a-z0-9._-]*$/;
+/** A page named like one of these would overwrite the project index or sit beside a folder of the same name. */
+export const RESERVED_TOPICS: ReadonlySet<string> = new Set(["index", "entries", "sessions"]);
+
+export function projectFault(project: string): string | null {
+  return NAME_PATTERN.test(project) ? null : `project "${project}" must be lower case letters, digits, \`.\`, \`_\` or \`-\`, starting with a letter or digit`;
+}
+
+export function topicFault(topic: string): string | null {
+  if (!NAME_PATTERN.test(topic)) return `topic "${topic}" must be lower case letters, digits, \`.\`, \`_\` or \`-\`, starting with a letter or digit`;
+  return RESERVED_TOPICS.has(topic) ? `topic "${topic}" is reserved` : null;
+}
 export const SLUG_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 export const CREATED_PATTERN = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/;
 

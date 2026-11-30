@@ -7,7 +7,12 @@ export interface Config {
   root: string;
   small?: string;
   large?: string;
+  /** Always set: a config written before the key existed gets the default. */
+  timeoutMs: number;
 }
+
+/** Slow cold-start model call fits; a stalled login prompt must not hang for a day. */
+export const DEFAULT_TIMEOUT_SECONDS = 300;
 
 /** Returns the fault instead of throwing: `doctor` reports it, other commands print it as one stderr line. */
 export function loadConfig(home: string): Config | { fault: string } {
@@ -36,5 +41,9 @@ export function loadConfig(home: string): Config | { fault: string } {
     }
     commands[key] = command;
   }
-  return { root, ...commands };
+  const timeout = section.timeout ?? DEFAULT_TIMEOUT_SECONDS;
+  if (typeof timeout !== "number" || !Number.isFinite(timeout) || timeout <= 0) {
+    return { fault: `${file} has a \`[consolidator] timeout\` that is not a positive number of seconds` };
+  }
+  return { root, ...commands, timeoutMs: timeout * 1000 };
 }

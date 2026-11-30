@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { loadConfig } from "./config";
 import { validateFile } from "./entry";
-import { ENTRY_TYPES } from "./format";
+import { ENTRY_TYPES, projectFault, RESERVED_TOPICS } from "./format";
 import { render, slugify, type SaveInput } from "./save";
 import { mintUlid } from "./ulid";
 
@@ -30,9 +30,6 @@ const TYPE_MAP: Record<string, string> = {
   feature: "decision",
   project: "discovery",
 };
-
-/** A page with one of these names would overwrite the project index or collide with a folder. */
-const RESERVED_TOPICS = new Set(["index", "entries", "sessions"]);
 
 function plain(value: string): string {
   return value.toLowerCase().replace(/[^a-z0-9._-]+/g, "-").replace(/^[^a-z0-9]+/, "").replace(/-+$/, "");
@@ -199,8 +196,9 @@ export function migrateWiki(home: string, wikiDir: string, project: string): Mig
   if ("fault" in config) return { fault: config.fault };
   const file = path.join(wikiDir, "raw.md");
   if (!existsSync(file)) return { fault: `no raw.md in ${wikiDir}` };
-  const projectName = plain(project);
-  if (projectName === "") return { fault: `"${project}" is not a usable project name` };
+  const projectName = project;
+  const nameFault = projectFault(project);
+  if (nameFault) return { fault: nameFault };
 
   const sections: { line: number; text: string; date: string | null; topic: string; title: string; body: string[] }[] = [];
   const tally = emptyTally();

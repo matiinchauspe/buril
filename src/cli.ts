@@ -3,7 +3,8 @@ import { parseArgs } from "node:util";
 import { loadConfig } from "./config";
 import { consolidateTopic, pendingTopics } from "./consolidate";
 import { runDoctor } from "./doctor";
-import { renderFormatDoc, RELATIONS } from "./format";
+import { logFailure } from "./failures";
+import { projectFault, renderFormatDoc, RELATIONS, topicFault } from "./format";
 import { runInit } from "./init";
 import { migrateEngram, migrateWiki, reconcile } from "./migrate";
 import { burilHome } from "./paths";
@@ -49,8 +50,9 @@ async function main(argv: string[]): Promise<number> {
       return 0;
     }
     case "doctor": {
-      const { faults, checked } = runDoctor(home);
+      const { faults, notes, checked } = runDoctor(home);
       for (const fault of faults) process.stdout.write(`FAULT ${fault.where}: ${fault.problem}\n`);
+      for (const note of notes) process.stdout.write(`NOTE ${note}\n`);
       if (faults.length) return 1;
       process.stdout.write(`ok: config valid, ${checked} file(s) checked\n`);
       return 0;
@@ -133,6 +135,10 @@ async function main(argv: string[]): Promise<number> {
           ? [[values.project, values.topic]]
           : [];
       if (!values.pending && targets.length === 0) return fail(USAGE);
+      if (!values.pending) {
+        const nameFault = projectFault(values.project!) ?? topicFault(values.topic!);
+        if (nameFault) return fail(nameFault);
+      }
       let failed = false;
       for (const [project, topic] of targets) {
         try {
@@ -141,6 +147,8 @@ async function main(argv: string[]): Promise<number> {
           for (const id of gaveUp) process.stdout.write(`${project}/${topic}: no bridge for ${id}, giving up\n`);
         } catch (error) {
           failed = true;
+          // A save's background child has no terminal, so the log is where its failure can be read.
+          logFailure(home, project, topic, (error as Error).message);
           process.stderr.write(`${project}/${topic}: ${(error as Error).message}\n`);
         }
       }

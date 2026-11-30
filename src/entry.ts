@@ -3,9 +3,10 @@ import {
   CREATED_PATTERN,
   ENTRY_TYPES,
   type Kind,
-  NAME_PATTERN,
   RELATIONS,
+  projectFault,
   SLUG_PATTERN,
+  topicFault,
   ULID_PATTERN,
 } from "./format";
 
@@ -62,6 +63,8 @@ export function locate(relative: string): { project: string; kind: Kind; year: s
 export function validateFile(relative: string, text: string): string[] {
   const where = locate(relative);
   if (typeof where === "string") return [where];
+  const projectProblem = projectFault(where.project);
+  if (projectProblem) return [projectProblem];
 
   const parsed = parseFrontmatter(text);
   if (typeof parsed === "string") return [parsed];
@@ -85,8 +88,10 @@ export function validateFile(relative: string, text: string): string[] {
     if (!(ENTRY_TYPES as readonly unknown[]).includes(data.type)) {
       faults.push(`\`type\` must be one of ${ENTRY_TYPES.join(", ")}`);
     }
-    if (typeof data.topic !== "string" || !NAME_PATTERN.test(data.topic)) {
-      faults.push("`topic` is missing or not a plain page name");
+    if (typeof data.topic !== "string") faults.push("`topic` is missing or not a plain page name");
+    else {
+      const fault = topicFault(data.topic);
+      if (fault) faults.push(`\`topic\` is invalid: ${fault}`);
     }
   } else if (data.type !== undefined) {
     faults.push("a session summary carries no `type`");

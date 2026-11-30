@@ -21,6 +21,11 @@ root = "/path/to/memory"
 # `--bare` is absent on purpose: it drops the OAuth login, so the call would fall to the paid API
 # instead of the subscription.
 
+# Seconds a consolidator command may run before it is killed, its page left as it was and the
+# failure logged to $BURIL_HOME/consolidate.log; the next save tries the topic again. A lock older
+# than this is taken over as stale. Optional: 300 when absent, room for a cold-start model call.
+timeout = 300
+
 # Runs when every pending entry only adds (no `supersedes`, `retracts` or `corrects`): appending a
 # claim to a page is work the smallest model does well, and most saves are this.
 small = 'claude -p --model haiku --tools "" --setting-sources "" --strict-mcp-config --disable-slash-commands --no-session-persistence --output-format json'

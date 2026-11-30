@@ -1,7 +1,9 @@
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { loadConfig } from "./config";
+import { backlog } from "./consolidate";
 import { parseFrontmatter, validateFile } from "./entry";
+import { recentFailures } from "./failures";
 import { RELATIONS, ULID_PATTERN } from "./format";
 
 export interface Fault {
@@ -27,9 +29,20 @@ function exists(dir: string): boolean {
   }
 }
 
-export function runDoctor(home: string): { faults: Fault[]; checked: number } {
+const RECENT_FAILURES = 5;
+
+/** Not faults: a topic is pending right after every save, and an old failure is history, so neither fails the exit code. */
+function consolidatorNotes(home: string, root: string): string[] {
+  const notes = backlog(root).map(
+    (b) => `consolidator: ${b.project}/${b.topic} has ${b.pending} pending entries${b.bridges ? `, ${b.bridges} without a bridge` : ""}`,
+  );
+  for (const line of recentFailures(home, RECENT_FAILURES)) notes.push(`consolidator failure: ${line}`);
+  return notes;
+}
+
+export function runDoctor(home: string): { faults: Fault[]; notes: string[]; checked: number } {
   const config = loadConfig(home);
-  if ("fault" in config) return { faults: [{ where: "config", problem: config.fault }], checked: 0 };
+  if ("fault" in config) return { faults: [{ where: "config", problem: config.fault }], notes: [], checked: 0 };
 
   const faults: Fault[] = [];
   for (const key of ["small", "large"] as const) {
@@ -75,5 +88,5 @@ export function runDoctor(home: string): { faults: Fault[]; checked: number } {
       }
     }
   }
-  return { faults, checked };
+  return { faults, notes: consolidatorNotes(home, config.root), checked };
 }

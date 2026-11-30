@@ -15,15 +15,21 @@ function alive(pid: number): boolean {
   }
 }
 
-function stale(file: string): boolean {
+function stale(file: string, maxAgeMs: number): boolean {
   let text: string;
   try {
     text = readFileSync(file, "utf8");
   } catch {
     return false;
   }
-  const pid = Number(text.split(" ")[0]);
-  if (Number.isInteger(pid) && pid > 0) return !alive(pid);
+  const [first, stamp] = text.trim().split(" ");
+  const pid = Number(first);
+  if (Number.isInteger(pid) && pid > 0) {
+    if (!alive(pid)) return true;
+    // A live PID can be a recycled one or a holder stuck outside its own timeout; the age decides.
+    const taken = Date.parse(stamp ?? "");
+    return Number.isFinite(taken) && Date.now() - taken > maxAgeMs;
+  }
   try {
     return Date.now() - statSync(file).mtimeMs > TORN_LOCK_MS;
   } catch {
@@ -37,9 +43,15 @@ export interface TopicLock {
 
 /**
  * Null when a live holder has the topic: that holder rechecks pending after it releases, so
- * a caller that arrives meanwhile has nothing to wait for.
+ * a caller that arrives meanwhile has nothing to wait for. `maxAgeMs` defaults to Infinity, so a
+ * live holder is never taken over.
  */
-export function acquireTopicLock(project: string, topic: string, home: string = burilHome()): TopicLock | null {
+export function acquireTopicLock(
+  project: string,
+  topic: string,
+  home: string = burilHome(),
+  maxAgeMs: number = Infinity,
+): TopicLock | null {
   const dir = locksDir(home);
   mkdirSync(dir, { recursive: true });
   const file = path.join(dir, `${encodeURIComponent(project)}+${encodeURIComponent(topic)}.lock`);
@@ -49,7 +61,7 @@ export function acquireTopicLock(project: string, topic: string, home: string = 
       return { release: () => rmSync(file, { force: true }) };
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-      if (!stale(file)) return null;
+      if (!stale(file, maxAgeMs)) return null;
       rmSync(file, { force: true });
     }
   }

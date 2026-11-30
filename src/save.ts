@@ -3,7 +3,7 @@ import path from "node:path";
 import { loadConfig } from "./config";
 import { spawnConsolidator } from "./consolidate";
 import { validateFile } from "./entry";
-import { ENTRY_TYPES, RELATIONS, scalar, type Relation } from "./format";
+import { ENTRY_TYPES, projectFault, RELATIONS, scalar, topicFault, type Relation } from "./format";
 import { mintUlid } from "./ulid";
 
 export interface SaveInput {
@@ -68,6 +68,8 @@ export function render(input: SaveInput, id: string, created: string): string {
 export function runSave(home: string, input: SaveInput): { file: string } | { fault: string } {
   const config = loadConfig(home);
   if ("fault" in config) return { fault: config.fault };
+  const nameFault = projectFault(input.project) ?? (input.session ? null : topicFault(input.topic ?? ""));
+  if (nameFault) return { fault: nameFault };
   if (!input.session && !(ENTRY_TYPES as readonly string[]).includes(input.type ?? "")) {
     return { fault: `--type must be one of ${ENTRY_TYPES.join(", ")}` };
   }

@@ -170,7 +170,7 @@ describe("per-topic lock", () => {
     stub(`echo run >> "${work}/calls.txt"`);
     mkdirSync(path.join(home, "locks"), { recursive: true });
     const held = path.join(home, "locks", "pehuapack+stock.lock");
-    writeFileSync(held, `${process.pid} 2026-11-29T00:00:00.000Z\n`);
+    writeFileSync(held, `${process.pid} ${new Date().toISOString()}\n`);
 
     await save("stock", "Held");
     await Bun.sleep(800);
