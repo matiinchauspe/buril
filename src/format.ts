@@ -1,0 +1,161 @@
+import { SHORT_ID_MIN } from "./ids";
+import { ULID_PATTERN } from "./ulid";
+
+/** One source: `doctor` validates against these tables and `buril format` renders the document from them. */
+
+export const ENTRY_TYPES = [
+  "decision",
+  "bugfix",
+  "discovery",
+  "pattern",
+  "config",
+  "preference",
+  "architecture",
+] as const;
+export type EntryType = (typeof ENTRY_TYPES)[number];
+
+export const RELATIONS = ["supersedes", "retracts", "extends", "corrects"] as const;
+export type Relation = (typeof RELATIONS)[number];
+
+export const RELATION_LABELS: Record<Relation, string> = {
+  supersedes: "superseded by",
+  retracts: "retracted by",
+  extends: "extended by",
+  corrects: "corrected by",
+};
+
+export type Kind = "entry" | "session";
+
+export interface FieldSpec {
+  name: string;
+  kinds: readonly Kind[];
+  required: boolean;
+  meaning: string;
+}
+
+export const FIELDS: readonly FieldSpec[] = [
+  { name: "id", kinds: ["entry", "session"], required: true, meaning: "the ULID; equals the one in the file name" },
+  { name: "type", kinds: ["entry"], required: true, meaning: `one of ${ENTRY_TYPES.join(", ")}` },
+  { name: "title", kinds: ["entry", "session"], required: true, meaning: "short, searchable" },
+  { name: "project", kinds: ["entry", "session"], required: true, meaning: "the project folder the file sits in; repeated here so a moved file is detected" },
+  { name: "topic", kinds: ["entry"], required: true, meaning: "the page this entry belongs to; a name like `stock`, never a path" },
+  { name: "created", kinds: ["entry", "session"], required: true, meaning: "ISO 8601 with an offset, e.g. `2026-11-06T09:47:00-03:00`; its date is the file's YYYY/MM" },
+  { name: "source", kinds: ["entry", "session"], required: true, meaning: "provenance, a mapping `{ agent, model, session }`; only `agent` is required" },
+  { name: "supersedes", kinds: ["entry"], required: false, meaning: "list of entry ids this one replaces" },
+  { name: "retracts", kinds: ["entry"], required: false, meaning: "list of entry ids that were wrong, with nothing replacing them" },
+  { name: "extends", kinds: ["entry"], required: false, meaning: "list of entry ids that still hold; this one adds to them (the safe default when unsure)" },
+  { name: "corrects", kinds: ["entry"], required: false, meaning: "list of entry ids that still hold except for one claim" },
+  { name: "keywords_es", kinds: ["entry", "session"], required: false, meaning: "about 15 Spanish words, the ones the user would say when looking for this" },
+  { name: "see", kinds: ["entry", "session"], required: false, meaning: "a path outside memory where this knowledge now lives, e.g. `docs/adr/0007-x.md`" },
+];
+
+/** Lower case only: on a case-insensitive disk `Stock` and `stock` are one page. */
+export const NAME_PATTERN = /^[a-z0-9][a-z0-9._-]*$/;
+/** A page named like one of these would overwrite the project index or sit beside a folder of the same name. */
+export const RESERVED_TOPICS: ReadonlySet<string> = new Set(["index", "entries", "sessions"]);
+
+export function projectFault(project: string): string | null {
+  return NAME_PATTERN.test(project) ? null : `project "${project}" must be lower case letters, digits, \`.\`, \`_\` or \`-\`, starting with a letter or digit`;
+}
+
+export function topicFault(topic: string): string | null {
+  if (!NAME_PATTERN.test(topic)) return `topic "${topic}" must be lower case letters, digits, \`.\`, \`_\` or \`-\`, starting with a letter or digit`;
+  return RESERVED_TOPICS.has(topic) ? `topic "${topic}" is reserved` : null;
+}
+export const SLUG_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+export const CREATED_PATTERN = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/;
+
+/** A hand-writing agent has no Buril to mint a ULID; python3 is the one dependency that ships on macOS and most Linux. */
+export const ULID_RECIPE =
+  `python3 -c 'import os,time;A="0123456789ABCDEFGHJKMNPQRSTVWXYZ";n=(int(time.time()*1000)<<80)|int.from_bytes(os.urandom(10),"big");print("".join(A[(n>>(5*i))&31] for i in range(25,-1,-1)))'`;
+
+export const EXAMPLE_ENTRY = `---
+id: 01JD8X4Q2M7R5T9WZ3B6C0HKNP
+type: decision
+title: Reservation lowers stock; sale is delta zero
+project: pehuapack
+topic: stock
+created: 2026-11-06T09:47:00-03:00
+source: { agent: claude-code, model: claude-sonnet-5-5, session: 3e6c0042 }
+keywords_es: [stock, reserva, apartado, venta, saldo, movimiento]
+---
+The \`reservation\` movement (-N) is what lowers available stock. The \`sale\`
+movement has delta 0: it only marks the reservation as resolved.
+`;
+
+export { ULID_PATTERN };
+
+function fieldTable(kind: Kind): string {
+  const rows = FIELDS.filter((f) => f.kinds.includes(kind)).map(
+    (f) => `| \`${f.name}\` | ${f.required ? "yes" : "no"} | ${f.meaning} |`,
+  );
+  return ["| Field | Required | Meaning |", "|---|---|---|", ...rows].join("\n");
+}
+
+export function renderFormatDoc(): string {
+  return `# Buril entry format
+
+Generated by \`buril format\` from the same tables \`buril doctor\` validates against, so this
+document and the validator cannot drift. Do not edit it by hand; run \`buril format > docs/entry-format.md\`.
+
+An entry is one immutable Markdown file: one saved note. You can write it by hand, with or
+without Buril installed. Never edit an entry after writing it; a correction is a new entry that
+names the older ids in a relation field.
+
+## Where it goes
+
+\`\`\`
+<root>/<project>/entries/<YYYY>/<MM>/<ULID>-<slug>.md
+\`\`\`
+
+- \`<root>\` is the memory folder: \`root\` in \`$BURIL_HOME/config.toml\` (\`BURIL_HOME\` defaults to \`~/.buril\`).
+- \`<YYYY>/<MM>\` is the date of \`created\`. It is the only stable storage key: never folder by topic.
+- \`<ULID>\` is the entry's id: 26 characters of \`0123456789ABCDEFGHJKMNPQRSTVWXYZ\`, the first at most \`7\`.
+  \`buril search\` prints it as its shortest prefix that no other id under the root shares, ${SHORT_ID_MIN} characters at
+  least; every relation flag of \`buril save\` takes that prefix and writes the full id.
+- \`<slug>\` is the title in lowercase ASCII words joined by \`-\`.
+
+## Minting a ULID
+
+\`\`\`
+${ULID_RECIPE}
+\`\`\`
+
+## Frontmatter
+
+${fieldTable("entry")}
+
+\`type\` is a closed set; \`doctor\` rejects any other value. \`project\` must equal the project folder
+in the path. Relation fields hold entry ids only: a claim that lives in a document is fixed in the
+document, and the new entry names its path in the body.
+
+The body is free text, conventionally What / Why / Where / Learned, with \`[[links]]\`.
+
+## Example
+
+\`\`\`markdown
+${EXAMPLE_ENTRY}\`\`\`
+
+## Session summaries
+
+A session summary is not an entry. It goes to \`<root>/<project>/sessions/<YYYY>/<MM>/<ULID>.md\`,
+carries no \`type\` and no \`topic\`, and is never consolidated into a page.
+
+${fieldTable("session")}
+
+## Checking your work
+
+\`buril doctor\` reports a missing or broken config, every malformed entry and every relation that names an
+id that is not an entry, each with the file and the fault. A search hit on an entry that another one names under
+a relation shows who names it and how: ${RELATIONS.map((r) => `\`${RELATION_LABELS[r]} <id>\``).join(", ")}.
+`;
+}
+
+const RESERVED = /^(true|false|null|yes|no|on|off|y|n)$/i;
+
+/** Plain when YAML would read it back as the same string, quoted otherwise; JSON strings are valid YAML. */
+export function scalar(value: string): string {
+  return /^\p{L}[\p{L}\p{N} _.;()/+'-]*$/u.test(value) && !RESERVED.test(value) && value === value.trim()
+    ? value
+    : JSON.stringify(value);
+}

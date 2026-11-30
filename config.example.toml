@@ -1,0 +1,41 @@
+# Written by `buril init --root <path>` to $BURIL_HOME/config.toml (default ~/.buril/config.toml).
+
+# The memory folder. Kept outside BURIL_HOME on purpose: deleting ~/.buril (regenerable state only)
+# must never lose a note.
+root = "/path/to/memory"
+
+[consolidator]
+# The two commands `buril save` can run in the background to rewrite a topic's page: prompt on
+# stdin, page body on stdout. Both are required; `buril doctor` reports a missing one. They run
+# from an empty directory with only HOME, PATH and USER, so no project CLAUDE.md loads and the
+# calling session's variables never reach them.
+#
+# Both default to Claude Code's headless mode, trimmed so a rewrite costs one cheap turn; they
+# differ only in `--model`. The shared flags:
+#   --tools ""                     the page is text in, text out; the model needs no tool
+#   --setting-sources ""           no settings or hooks: they would run inside every rewrite
+#   --strict-mcp-config            no MCP servers from the user's config start
+#   --disable-slash-commands       loads no skills
+#   --no-session-persistence       leaves no session transcript behind for each rewrite
+#   --output-format json           buril reads the page from the `result` field
+# `--bare` is absent on purpose: it drops the OAuth login, so the call would fall to the paid API
+# instead of the subscription.
+
+# Seconds a consolidator command may run before it is killed, its page left as it was and the
+# failure logged to $BURIL_HOME/consolidate.log; the next save tries the topic again. A lock older
+# than this is taken over as stale. Optional: 300 when absent, room for a cold-start model call.
+timeout = 300
+
+# Seconds before a save retries a topic whose pass failed, doubling with each failure in a row up to
+# 64 times this, so an expired login stops costing the timeout on every save. A success resets it;
+# `buril consolidate` ignores it. Optional: 60 when absent.
+backoff = 60
+
+# Runs when every pending entry only adds (no `supersedes`, `retracts` or `corrects`): appending a
+# claim to a page is work the smallest model does well, and most saves are this.
+small = 'claude -p --model haiku --tools "" --setting-sources "" --strict-mcp-config --disable-slash-commands --no-session-persistence --output-format json'
+
+# Runs when any pending entry carries `supersedes`, `retracts` or `corrects`: those remove or change
+# a claim already on the page, and a wrong removal silently loses information, so the larger model
+# decides it.
+large = 'claude -p --model sonnet --tools "" --setting-sources "" --strict-mcp-config --disable-slash-commands --no-session-persistence --output-format json'
