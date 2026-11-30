@@ -119,4 +119,34 @@ describe("buril search", () => {
     expect(bare.exitCode).toBe(1);
     expect(bare.stderr).toContain("buril init");
   });
+
+  test.each(["supersedes", "retracts", "extends", "corrects"])("a hit on an entry named by %s shows who names it", async (relation) => {
+    const old = await saveEntry("Old claim", "stock", "The old claim about zucchini.\n");
+    const oldId = path.basename(old).slice(0, 26);
+    const newer = await runCli(
+      [...SAVE, "--type", "decision", "--topic", "stock", "--title", "Newer", `--${relation}`, oldId],
+      { home, stdin: "A change.\n" },
+    );
+    const newerId = path.basename(newer.stdout.trim()).slice(0, 26);
+
+    const out = await search("zucchini");
+    expect(out).toContain(old);
+    expect(out).toContain(`corrected by ${newerId.slice(0, 8)}`);
+    expect(await search("Newer")).not.toContain("corrected by");
+  });
+
+  test("a relation survives the index being rebuilt and goes when the corrector is deleted", async () => {
+    const old = await saveEntry("Old claim", "stock", "The old claim about zucchini.\n");
+    const newer = (
+      await runCli([...SAVE, "--type", "decision", "--topic", "stock", "--title", "Newer", "--corrects", path.basename(old).slice(0, 26)], {
+        home,
+        stdin: "A change.\n",
+      })
+    ).stdout.trim();
+    expect(await search("zucchini")).toContain("corrected by");
+    rmSync(path.join(home, "index.sqlite"), { force: true });
+    expect(await search("zucchini")).toContain("corrected by");
+    rmSync(newer);
+    expect(await search("zucchini")).not.toContain("corrected by");
+  });
 });

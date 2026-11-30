@@ -1,7 +1,8 @@
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { loadConfig } from "./config";
-import { validateFile } from "./entry";
+import { parseFrontmatter, validateFile } from "./entry";
+import { RELATIONS, ULID_PATTERN } from "./format";
 
 export interface Fault {
   where: string;
@@ -40,6 +41,9 @@ export function runDoctor(home: string): { faults: Fault[]; checked: number } {
     }
   }
   let checked = 0;
+  // Ids are global ULIDs and an entry may name one from another project, so existence is checked across all of them.
+  const known = new Set<string>();
+  const relating: { relative: string; text: string }[] = [];
   for (const project of readdirSync(config.root)) {
     if (project.startsWith(".") || !statSync(path.join(config.root, project)).isDirectory()) continue;
     for (const folder of ["entries", "sessions"]) {
@@ -48,8 +52,25 @@ export function runDoctor(home: string): { faults: Fault[]; checked: number } {
       for (const file of markdownFiles(dir)) {
         const relative = path.relative(config.root, file);
         checked++;
-        for (const problem of validateFile(relative, readFileSync(file, "utf8"))) {
-          faults.push({ where: relative, problem });
+        const text = readFileSync(file, "utf8");
+        for (const problem of validateFile(relative, text)) faults.push({ where: relative, problem });
+        if (folder === "entries") {
+          known.add(path.basename(file).split("-")[0] ?? "");
+          relating.push({ relative, text });
+        }
+      }
+    }
+  }
+  for (const { relative, text } of relating) {
+    const parsed = parseFrontmatter(text);
+    if (typeof parsed === "string") continue;
+    for (const relation of RELATIONS) {
+      const ids = parsed.data[relation];
+      // A malformed list is already reported by validateFile.
+      if (!Array.isArray(ids)) continue;
+      for (const id of ids) {
+        if (typeof id === "string" && ULID_PATTERN.test(id) && !known.has(id)) {
+          faults.push({ where: relative, problem: `\`${relation}\` names ${id}, which is not an entry` });
         }
       }
     }

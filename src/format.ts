@@ -124,6 +124,8 @@ ${fieldTable("session")}
 
 ## Checking your work
 
-\`buril doctor\` reports a missing or broken config and every malformed entry, naming the file and the fault.
+\`buril doctor\` reports a missing or broken config, every malformed entry and every relation that names an
+id that is not an entry, each with the file and the fault. A search hit on an entry that another one names under
+a relation shows \`corrected by <id>\`.
 `;
 }

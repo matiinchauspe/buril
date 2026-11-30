@@ -24,6 +24,8 @@ describe("buril save", () => {
   });
 
   test("writes the entry at the date path with the frontmatter the format fixes", async () => {
+    const older = await runCli([...BASE, "--type", "decision", "--title", "Older"], { home, stdin: "Older.\n" });
+    const olderId = path.basename(older.stdout.trim()).slice(0, 26);
     const saved = await runCli(
       [
         ...BASE,
@@ -33,7 +35,7 @@ describe("buril save", () => {
         "--session-id", "3e6c0042",
         "--keywords-es", "stock,reserva,apartado",
         "--see", "docs/adr/0007-liberar-reserva.md",
-        "--extends", "01JD8X4Q2M7R5T9WZ3B6C0HKNP",
+        "--extends", olderId,
       ],
       { home, stdin: "The reservation movement lowers stock.\n" },
     );
@@ -61,7 +63,7 @@ describe("buril save", () => {
     expect(data.source).toEqual({ agent: "claude-code", model: "claude-sonnet-5-5", session: "3e6c0042" });
     expect(data.keywords_es).toEqual(["stock", "reserva", "apartado"]);
     expect(data.see).toBe("docs/adr/0007-liberar-reserva.md");
-    expect(data.extends).toEqual(["01JD8X4Q2M7R5T9WZ3B6C0HKNP"]);
+    expect(data.extends).toEqual([olderId]);
     expect(body.trim()).toBe("The reservation movement lowers stock.");
 
     expect((await runCli(["doctor"], { home })).exitCode).toBe(0);

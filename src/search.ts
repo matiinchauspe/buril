@@ -3,6 +3,7 @@ import { mkdirSync, readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { loadConfig } from "./config";
 import { parseFrontmatter } from "./entry";
+import { RELATIONS } from "./format";
 import { indexPath } from "./paths";
 
 export type HitKind = "entry" | "session" | "page";
@@ -13,6 +14,8 @@ export interface Hit {
   id: string;
   title: string;
   file: string;
+  /** Entries naming this one under any relation; each changes what the page now says. */
+  correctedBy: string[];
 }
 
 const STOPWORDS = new Set(
@@ -42,6 +45,7 @@ interface Doc {
   title: string;
   keywords: string;
   body: string;
+  targets: string[];
 }
 
 function readDoc(root: string, file: string): Doc {
@@ -56,7 +60,11 @@ function readDoc(root: string, file: string): Doc {
   const keywords = Array.isArray(data.keywords_es) ? data.keywords_es.join(" ") : "";
   const id = typeof data.id === "string" ? data.id : kind === "page" ? base : (base.split("-")[0] ?? base);
   const title = typeof data.title === "string" ? data.title : (/^#\s+(.+)$/m.exec(body)?.[1] ?? base);
-  return { kind, project, id, title, keywords, body };
+  const targets =
+    kind === "entry"
+      ? RELATIONS.flatMap((r) => (Array.isArray(data[r]) ? data[r].filter((t): t is string => typeof t === "string") : []))
+      : [];
+  return { kind, project, id, title, keywords, body, targets };
 }
 
 function memoryFiles(root: string): string[] {
@@ -93,6 +101,14 @@ function openIndex(home: string): Database {
   db.run(`CREATE VIRTUAL TABLE IF NOT EXISTS docs USING fts5(
     title, keywords, body, kind UNINDEXED, project UNINDEXED, doc_id UNINDEXED,
     tokenize = 'unicode61 remove_diacritics 2')`);
+  const hadRelations = db.query("SELECT 1 FROM sqlite_master WHERE name = 'relations'").get();
+  db.run("CREATE TABLE IF NOT EXISTS relations (file_id INTEGER NOT NULL, target TEXT NOT NULL, by_id TEXT NOT NULL)");
+  db.run("CREATE INDEX IF NOT EXISTS relations_target ON relations (target)");
+  // An index built before relations existed holds files that would never be re-read; the cache is regenerable.
+  if (!hadRelations) {
+    db.run("DELETE FROM files");
+    db.run("DELETE FROM docs");
+  }
   return db;
 }
 
@@ -109,6 +125,8 @@ function rescan(db: Database, root: string): void {
   const seen = new Set<string>();
   const dropDoc = db.prepare("DELETE FROM docs WHERE rowid = ?");
   const dropFile = db.prepare("DELETE FROM files WHERE id = ?");
+  const dropRelations = db.prepare("DELETE FROM relations WHERE file_id = ?");
+  const putRelation = db.prepare("INSERT INTO relations (file_id, target, by_id) VALUES (?, ?, ?)");
   const putFile = db.prepare("INSERT OR REPLACE INTO files (id, path, mtime, size) VALUES (?, ?, ?, ?)");
   const putDoc = db.prepare(
     "INSERT INTO docs (rowid, title, keywords, body, kind, project, doc_id) VALUES (?, ?, ?, ?, ?, ?, ?)",
@@ -122,14 +140,19 @@ function rescan(db: Database, root: string): void {
       const old = known.get(file);
       if (old && old.mtime === stat.mtimeMs && old.size === stat.size) continue;
       const doc = readDoc(root, file);
-      if (old) dropDoc.run(old.id);
+      if (old) {
+        dropDoc.run(old.id);
+        dropRelations.run(old.id);
+      }
       const id = old?.id ?? ++next;
       putFile.run(id, file, stat.mtimeMs, stat.size);
       putDoc.run(id, doc.title, doc.keywords, doc.body, doc.kind, doc.project, doc.id);
+      for (const target of doc.targets) putRelation.run(id, target, doc.id);
     }
     for (const [file, old] of known) {
       if (seen.has(file)) continue;
       dropDoc.run(old.id);
+      dropRelations.run(old.id);
       dropFile.run(old.id);
     }
   }).immediate();
@@ -155,8 +178,12 @@ export function runSearch(
          ORDER BY bm25(docs, 4.0, 4.0, 1.0)
          LIMIT ?3`,
       )
-      .all(match, options.project ?? null, options.limit ?? 10) as Hit[];
-    return rows;
+      .all(match, options.project ?? null, options.limit ?? 10) as Omit<Hit, "correctedBy">[];
+    const correctors = db.query("SELECT by_id FROM relations WHERE target = ? ORDER BY by_id");
+    return rows.map((row) => ({
+      ...row,
+      correctedBy: (correctors.all(row.id) as { by_id: string }[]).map((r) => r.by_id),
+    }));
   } finally {
     db.close();
   }

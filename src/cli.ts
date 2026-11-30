@@ -111,6 +111,9 @@ async function main(argv: string[]): Promise<number> {
       if ("fault" in result) return fail(result.fault);
       for (const hit of result) {
         process.stdout.write(`${hit.kind}\t${hit.project}\t${hit.id.slice(0, 8)}\t${hit.title}\n  ${hit.file}\n`);
+        if (hit.correctedBy.length) {
+          process.stdout.write(`  corrected by ${hit.correctedBy.map((id) => id.slice(0, 8)).join(", ")}\n`);
+        }
       }
       return 0;
     }

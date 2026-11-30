@@ -114,4 +114,18 @@ describe("buril doctor on entries", () => {
     expect(result.exitCode).toBe(1);
     expect(result.stdout).toContain("a session summary carries no `type`");
   });
+
+  test("rejects a relation naming an id that is no entry, and accepts one naming an entry", async () => {
+    const OTHER = "01JD8X4Q2M7R5T9WZ3B6C0HKNQ";
+    const MISSING = "01JD8X4Q2M7R5T9WZ3B6C0HKNR";
+    put(GOOD, entryText());
+    put(
+      `pehuapack/entries/2026/11/${OTHER}-later.md`,
+      entryText({ id: OTHER, supersedes: `[${ID}]`, corrects: `[${MISSING}]` }),
+    );
+    const result = await doctor();
+    expect(result.exitCode).toBe(1);
+    expect(result.stdout).toContain(`\`corrects\` names ${MISSING}, which is not an entry`);
+    expect(result.stdout).not.toContain(`names ${ID}`);
+  });
 });
