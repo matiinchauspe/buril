@@ -192,13 +192,15 @@ function dropReason(row: Observation): string | null {
  * empty-title, which the blank-title rule drops; a titled one would be named in `dropped`, not guessed.
  */
 export function migrateEngram(home: string, dbFile: string, options: EngramOptions = {}): MigrateResult {
-  // A name that cannot match would make the split count disagree with the "would be malformed" drop in place.
   for (const name of options.known ?? []) {
-    const fault = projectFault(name);
-    if (fault) return { fault: `--known ${fault}` };
+    if (plain(name) !== name) return { fault: `--known "${name}" can never match: names are compared as "${plain(name)}"` };
   }
+  const keep: string[] = [];
   for (const entry of options.keep ?? []) {
-    if (entry.split("/").length > 2) return { fault: `--keep "${entry}" has more than two segments; only \`project\` or \`project/segment\` can match` };
+    const segments = entry.replace(/\/$/, "").split("/").map(plain);
+    if (segments.length > 2) return { fault: `--keep "${entry}" has more than two segments; only \`project\` or \`project/segment\` can match` };
+    if (segments.some((s) => s === "")) return { fault: `--keep "${entry}" has an empty segment, which can never match` };
+    keep.push(segments.join("/"));
   }
   const config = loadConfig(home);
   if ("fault" in config) return { fault: config.fault };
@@ -206,7 +208,6 @@ export function migrateEngram(home: string, dbFile: string, options: EngramOptio
   if (typeof rows === "string") return { fault: rows };
 
   const known = new Set([...rows.map((r) => plain(r.project ?? "")), ...options.known ?? []].filter((p) => p !== ""));
-  const keep = (options.keep ?? []).map((k) => k.split("/").map(plain).join("/"));
   const gathered = new Map<string, number>();
   for (const row of rows) {
     if (dropReason(row) !== null || row.type === "session_summary") continue;

@@ -177,9 +177,14 @@ async function main(argv: string[]): Promise<number> {
       });
       let result;
       if (source === "engram" && values.db) result = migrateEngram(home, values.db, { known: list(values.known), keep: list(values.keep), dryRun: values["dry-run"] });
-      else if (source === "wiki" && values.dir && values.project) result = migrateWiki(home, values.dir, values.project);
+      else if (source === "wiki" && values.dir && values.project) {
+        const ignored = (["dry-run", "known", "keep"] as const).find((flag) => values[flag] !== undefined);
+        if (ignored) return fail(`--${ignored} does not apply to migrate wiki`);
+        result = migrateWiki(home, values.dir, values.project);
+      }
       else return fail(USAGE);
       if ("fault" in result) return fail(result.fault);
+      if (values["dry-run"]) process.stderr.write("dry run: nothing written\n");
       const { text, balanced } = reconcile(source === "engram" ? values.db! : `${values.project}/raw.md`, result.tally);
       process.stdout.write(text);
       return balanced ? 0 : 1;

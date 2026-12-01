@@ -242,6 +242,8 @@ describe("buril migrate", () => {
         expect([tree(root), tree(home)]).toEqual(before);
         const real = await runCli(["migrate", "engram", "--db", db, ...flags], { home });
         expect(dry.stdout).toBe(real.stdout);
+        expect(dry.stderr).toContain("dry run: nothing written");
+        expect(real.stderr).not.toContain("dry run");
         expect(real.stdout).toContain("reconciled:");
       });
 
@@ -270,6 +272,30 @@ describe("buril migrate", () => {
         expect(run.exitCode).toBe(1);
         expect(run.stderr).toContain("a/b/c");
         expect(run.stderr).not.toContain("no engram database");
+      });
+
+      test("--known that plain() would rewrite fails naming it, before the database is read", async () => {
+        const run = await runCli(["migrate", "engram", "--db", path.join(work, "nope.db"), "--known", "pehuapack-"], { home });
+        expect(run.exitCode).toBe(1);
+        expect(run.stderr).toContain("pehuapack-");
+        expect(run.stderr).not.toContain("no engram database");
+      });
+
+      test("--keep with an empty segment fails naming the entry, before the database is read", async () => {
+        for (const entry of ["/crisol", "!!!", "a//b"]) {
+          const run = await runCli(["migrate", "engram", "--db", path.join(work, "nope.db"), "--keep", entry], { home });
+          expect(run.exitCode).toBe(1);
+          expect(run.stderr).toContain(`"${entry}"`);
+          expect(run.stderr).not.toContain("no engram database");
+        }
+      });
+
+      test("--keep with a trailing slash is the same entry without it", async () => {
+        engramDb(db, [...rows(1, "yunque", () => "crisol/grill/a"), ...rows(1, "crisol", () => null)]);
+        const run = await runCli(["migrate", "engram", "--db", db, "--keep", "crisol/grill/"], { home });
+        expect(run.exitCode).toBe(0);
+        expect(run.stdout).not.toContain("matched no observation");
+        expect(run.stdout).not.toContain("crisol/grill:");
       });
 
       test("a --keep or --known entry that matched nothing is warned about, a matching one is not", async () => {
@@ -325,6 +351,16 @@ describe("buril migrate", () => {
       writeFileSync(path.join(dir, "raw.md"), RAW);
       return dir;
     }
+
+    test("--dry-run, --known and --keep fail naming the flag and leave the root untouched", async () => {
+      const dir = wiki();
+      for (const extra of [["--dry-run"], ["--known", "a"], ["--keep", "a"]]) {
+        const run = await runCli(["migrate", "wiki", "--dir", dir, "--project", "pehuapack", ...extra], { home });
+        expect(run.exitCode).toBe(1);
+        expect(run.stderr).toContain(extra[0]!);
+        expect(filesUnder(root)).toHaveLength(0);
+      }
+    });
 
     test("each dated heading is an entry, its subsections stay in the body, and doctor passes", async () => {
       const run = await runCli(["migrate", "wiki", "--dir", wiki(), "--project", "pehuapack"], { home });
