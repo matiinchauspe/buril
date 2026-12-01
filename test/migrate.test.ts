@@ -257,6 +257,30 @@ describe("buril migrate", () => {
         expect(conflict.stdout).toContain("conflicts with a file of different content");
         expect(readFileSync(file, "utf8")).toBe("changed");
       });
+
+      test("--known with an invalid project name fails naming it, before the database is read", async () => {
+        const run = await runCli(["migrate", "engram", "--db", path.join(work, "nope.db"), "--known", "Bad_Name"], { home });
+        expect(run.exitCode).toBe(1);
+        expect(run.stderr).toContain("Bad_Name");
+        expect(run.stderr).not.toContain("no engram database");
+      });
+
+      test("--keep of three segments fails naming the prefix, before the database is read", async () => {
+        const run = await runCli(["migrate", "engram", "--db", path.join(work, "nope.db"), "--keep", "a/b/c"], { home });
+        expect(run.exitCode).toBe(1);
+        expect(run.stderr).toContain("a/b/c");
+        expect(run.stderr).not.toContain("no engram database");
+      });
+
+      test("a --keep or --known entry that matched nothing is warned about, a matching one is not", async () => {
+        engramDb(db, [...rows(1, "yunque", () => "crisol/grill/a"), ...rows(1, "crisol", () => null)]);
+        const run = await runCli(["migrate", "engram", "--db", db, "--known", "pehuapack,crisol", "--keep", "crisol/grill,nothing/here"], { home });
+        expect(run.exitCode).toBe(0);
+        expect(run.stdout).toContain("warning: --known pehuapack matched no observation");
+        expect(run.stdout).toContain("warning: --keep nothing/here matched no observation");
+        expect(run.stdout).not.toContain("--known crisol");
+        expect(run.stdout).not.toContain("--keep crisol/grill");
+      });
     });
 
     test("a keyless observation still lands in general, and the count reconciles", async () => {

@@ -21,6 +21,7 @@ export interface Tally {
   dropped: Dropped[];
   faults: string[];
   refiled: Refiled[];
+  unmatched: string[];
 }
 
 export interface Refiled {
@@ -91,7 +92,7 @@ function derivedUlid(ms: number, seed: string): string {
 }
 
 function emptyTally(): Tally {
-  return { read: 0, entries: 0, sessions: 0, existing: 0, dropped: [], faults: [], refiled: [] };
+  return { read: 0, entries: 0, sessions: 0, existing: 0, dropped: [], faults: [], refiled: [], unmatched: [] };
 }
 
 interface Place {
@@ -191,12 +192,20 @@ function dropReason(row: Observation): string | null {
  * empty-title, which the blank-title rule drops; a titled one would be named in `dropped`, not guessed.
  */
 export function migrateEngram(home: string, dbFile: string, options: EngramOptions = {}): MigrateResult {
+  // A name that cannot match would make the split count disagree with the "would be malformed" drop in place.
+  for (const name of options.known ?? []) {
+    const fault = projectFault(name);
+    if (fault) return { fault: `--known ${fault}` };
+  }
+  for (const entry of options.keep ?? []) {
+    if (entry.split("/").length > 2) return { fault: `--keep "${entry}" has more than two segments; only \`project\` or \`project/segment\` can match` };
+  }
   const config = loadConfig(home);
   if ("fault" in config) return { fault: config.fault };
   const rows = readObservations(dbFile);
   if (typeof rows === "string") return { fault: rows };
 
-  const known = new Set([...rows.map((r) => plain(r.project ?? "")), ...(options.known ?? []).map(plain)].filter((p) => p !== ""));
+  const known = new Set([...rows.map((r) => plain(r.project ?? "")), ...options.known ?? []].filter((p) => p !== ""));
   const keep = (options.keep ?? []).map((k) => k.split("/").map(plain).join("/"));
   const gathered = new Map<string, number>();
   for (const row of rows) {
@@ -206,9 +215,22 @@ export function migrateEngram(home: string, dbFile: string, options: EngramOptio
     if (!second || first !== project) continue;
     gathered.set(`${project}/${second}`, (gathered.get(`${project}/${second}`) ?? 0) + 1);
   }
-  const groups = new Map<string, Refiled>();
-
   const tally = emptyTally();
+  const groups = new Map<string, Refiled>();
+  const seenKnown = new Set<string>();
+  const seenKeep = new Set<string>();
+  for (const row of rows) {
+    if (dropReason(row) !== null) continue;
+    const [first = "", second = ""] = (row.topic_key ?? "").split("/").map(plain);
+    const prefix = second === "" ? first : `${first}/${second}`;
+    seenKnown.add(first);
+    for (const k of keep) if (prefix === k || prefix.startsWith(`${k}/`)) seenKeep.add(k);
+  }
+  tally.unmatched.push(
+    ...(options.known ?? []).filter((n) => !seenKnown.has(n)).map((n) => `--known ${n}`),
+    ...keep.filter((k) => !seenKeep.has(k)).map((k) => `--keep ${k}`),
+  );
+
   for (const row of rows) {
     tally.read++;
     const label = `engram #${row.id} (${row.type})`;
@@ -341,6 +363,7 @@ export function reconcile(source: string, tally: Tally): { text: string; balance
     ...tally.dropped.map((d) => `    ${d.source}: ${d.reason}`),
     ...(tally.refiled.length ? [`  refiled           ${tally.refiled.reduce((n, g) => n + g.count, 0)}`] : []),
     ...tally.refiled.map((g) => `    ${g.prefix}: ${g.count}  ${g.from} -> ${g.to}`),
+    ...tally.unmatched.map((u) => `  warning: ${u} matched no observation`),
     `  faults            ${tally.faults.length}`,
     ...tally.faults.map((f) => `    ${f}`),
     balanced ? `reconciled: ${tally.read} in = ${out} out` : `NOT RECONCILED: ${tally.read} in, ${out} out, ${tally.faults.length} fault(s)`,
