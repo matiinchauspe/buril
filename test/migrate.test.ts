@@ -222,6 +222,43 @@ describe("buril migrate", () => {
       expect(run.stdout).not.toContain("crisol/grill:");
     });
 
+    describe("dry run and flags that cannot match", () => {
+      const tree = (dir: string): string[] =>
+        readdirSync(dir, { recursive: true, withFileTypes: true })
+          .map((d) => path.join(d.parentPath, d.name) + (d.isFile() ? `\0${readFileSync(path.join(d.parentPath, d.name), "utf8")}` : ""))
+          .sort();
+      const flags = ["--known", "pehuapack", "--keep", "crisol/grill"];
+
+      test("--dry-run prints what a real run prints and leaves the root and BURIL_HOME untouched", async () => {
+        engramDb(db, [
+          ...rows(2, "yunque", () => "crisol/grill/a"),
+          ...rows(1, "yunque", () => "pehuapack/x/y"),
+          ["decision", "", "Body.", "yunque", null, at],
+          ...rows(1, "crisol", () => null),
+        ]);
+        const before = [tree(root), tree(home)];
+        const dry = await runCli(["migrate", "engram", "--db", db, ...flags, "--dry-run"], { home });
+        expect(dry.exitCode).toBe(0);
+        expect([tree(root), tree(home)]).toEqual(before);
+        const real = await runCli(["migrate", "engram", "--db", db, ...flags], { home });
+        expect(dry.stdout).toBe(real.stdout);
+        expect(real.stdout).toContain("reconciled:");
+      });
+
+      test("a dry run over entries already on disk reports them as present, and a conflicting file as a fault", async () => {
+        engramDb(db, rows(2, "yunque", () => null));
+        await runCli(["migrate", "engram", "--db", db], { home });
+        const again = await runCli(["migrate", "engram", "--db", db, "--dry-run"], { home });
+        expect(again.stdout).toContain("already present   2");
+        const file = path.join(root, filesUnder(root)[0]!);
+        writeFileSync(file, "changed");
+        const conflict = await runCli(["migrate", "engram", "--db", db, "--dry-run"], { home });
+        expect(conflict.exitCode).toBe(1);
+        expect(conflict.stdout).toContain("conflicts with a file of different content");
+        expect(readFileSync(file, "utf8")).toBe("changed");
+      });
+    });
+
     test("a keyless observation still lands in general, and the count reconciles", async () => {
       engramDb(db, [
         ["decision", "keyless", "Body.", "yunque", null, at],

@@ -33,6 +33,7 @@ export interface Refiled {
 export interface EngramOptions {
   known?: string[];
   keep?: string[];
+  dryRun?: boolean;
 }
 
 export type MigrateResult = { tally: Tally } | { fault: string };
@@ -100,7 +101,7 @@ interface Place {
   label: string;
 }
 
-function place(root: string, tally: Tally, { input, ms, seed, label }: Place): void {
+function place(root: string, tally: Tally, { input, ms, seed, label }: Place, dryRun = false): void {
   const id = derivedUlid(ms, seed);
   const created = new Date(ms).toISOString().slice(0, 19) + "Z";
   const folder = input.session ? "sessions" : "entries";
@@ -114,16 +115,23 @@ function place(root: string, tally: Tally, { input, ms, seed, label }: Place): v
     return;
   }
   const file = path.join(root, relative);
-  mkdirSync(path.dirname(file), { recursive: true });
   let fresh = true;
-  try {
-    writeFileSync(file, text, { flag: "wx" });
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-    fresh = false;
+  if (dryRun) fresh = !existsSync(file);
+  else {
+    mkdirSync(path.dirname(file), { recursive: true });
+    try {
+      writeFileSync(file, text, { flag: "wx" });
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+      fresh = false;
+    }
   }
   // Counted from what the disk holds, so a file someone else left at this name is a fault, not a migrated entry.
-  if (!existsSync(file) || readFileSync(file, "utf8") !== text) {
+  // A dry run writes nothing, so a missing file is a fresh one rather than a fault.
+  if (fresh && dryRun) {
+    if (input.session) tally.sessions++;
+    else tally.entries++;
+  } else if (!existsSync(file) || readFileSync(file, "utf8") !== text) {
     tally.faults.push(`${label}: ${relative} conflicts with a file of different content`);
   } else if (!fresh) tally.existing++;
   else if (input.session) tally.sessions++;
@@ -235,7 +243,7 @@ export function migrateEngram(home: string, dbFile: string, options: EngramOptio
         ms: Date.parse(`${row.created_at.replace(" ", "T")}Z`),
         seed: `engram:${row.id}`,
         label,
-      });
+      }, options.dryRun);
     }
   }
   tally.refiled = [...groups.values()].sort((a, b) => b.count - a.count || a.prefix.localeCompare(b.prefix));
