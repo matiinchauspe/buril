@@ -197,8 +197,10 @@ export function migrateEngram(home: string, dbFile: string, options: EngramOptio
   }
   const keep: string[] = [];
   for (const entry of options.keep ?? []) {
-    const segments = entry.replace(/\/+$/, "").split("/").map(plain);
-    if (segments.some((s) => s === "")) return { fault: `--keep "${entry}" has an empty segment, which can never match` };
+    const raw = entry.replace(/\/+$/, "").split("/");
+    if (raw.some((s) => s === "")) return { fault: `--keep "${entry}" has an empty segment, which can never match` };
+    const segments = raw.map(plain);
+    if (segments.some((s) => s === "")) return { fault: `--keep "${entry}" can never match: a segment is compared as ""` };
     if (segments.length > 2) return { fault: `--keep "${entry}" has more than two segments; only \`project\` or \`project/segment\` can match` };
     const prefix = segments.join("/");
     if (!keep.includes(prefix)) keep.push(prefix);
@@ -229,7 +231,7 @@ export function migrateEngram(home: string, dbFile: string, options: EngramOptio
     for (const k of keep) if (prefix === k || prefix.startsWith(`${k}/`)) seenKeep.add(k);
   }
   tally.unmatched.push(
-    ...(options.known ?? []).filter((n) => !seenKnown.has(n)).map((n) => `--known ${n}`),
+    ...[...new Set(options.known ?? [])].filter((n) => !seenKnown.has(n)).map((n) => `--known ${n}`),
     ...keep.filter((k) => !seenKeep.has(k)).map((k) => `--keep ${k}`),
   );
 

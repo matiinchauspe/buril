@@ -271,7 +271,16 @@ describe("buril migrate", () => {
         const run = await runCli(["migrate", "engram", "--db", path.join(work, "nope.db"), "--keep", "a/b/c"], { home });
         expect(run.exitCode).toBe(1);
         expect(run.stderr).toContain("a/b/c");
+        expect(run.stderr).toContain("more than two segments");
         expect(run.stderr).not.toContain("no engram database");
+      });
+
+      test("--keep with an empty segment before a third one fails on the empty segment", async () => {
+        const run = await runCli(["migrate", "engram", "--db", path.join(work, "nope.db"), "--keep", "a//b/c"], { home });
+        expect(run.exitCode).toBe(1);
+        expect(run.stderr).toContain('"a//b/c"');
+        expect(run.stderr).toContain("has an empty segment");
+        expect(run.stderr).not.toContain("more than two segments");
       });
 
       test("--known that plain() would rewrite fails naming it, before the database is read", async () => {
@@ -283,12 +292,23 @@ describe("buril migrate", () => {
       });
 
       test("--keep with an empty segment fails naming the entry, before the database is read", async () => {
-        for (const entry of ["/crisol", "!!!", "a//b"]) {
+        for (const entry of ["/crisol", "a//b"]) {
           const run = await runCli(["migrate", "engram", "--db", path.join(work, "nope.db"), "--keep", entry], { home });
           expect(run.exitCode).toBe(1);
           expect(run.stderr).toContain(`"${entry}"`);
           expect(run.stderr).toContain("has an empty segment");
           expect(run.stderr).not.toContain("more than two segments");
+          expect(run.stderr).not.toContain("no engram database");
+        }
+      });
+
+      test("--keep that plain() empties fails naming what it was compared as, not an empty segment", async () => {
+        for (const entry of ["!!!", "a/-", "a/_"]) {
+          const run = await runCli(["migrate", "engram", "--db", path.join(work, "nope.db"), "--keep", entry], { home });
+          expect(run.exitCode).toBe(1);
+          expect(run.stderr).toContain(`"${entry}"`);
+          expect(run.stderr).toContain('compared as ""');
+          expect(run.stderr).not.toContain("has an empty segment");
           expect(run.stderr).not.toContain("no engram database");
         }
       });
@@ -308,6 +328,13 @@ describe("buril migrate", () => {
         const run = await runCli(["migrate", "engram", "--db", db, "--keep", "crisol/grill,crisol/grill/"], { home });
         expect(run.exitCode).toBe(0);
         expect(run.stdout.split("warning: --keep crisol/grill matched no observation").length - 1).toBe(1);
+      });
+
+      test("a --known name repeated warns once when it matches nothing", async () => {
+        engramDb(db, rows(1, "yunque", () => null));
+        const run = await runCli(["migrate", "engram", "--db", db, "--known", "zzz,zzz"], { home });
+        expect(run.exitCode).toBe(0);
+        expect(run.stdout.split("warning: --known zzz matched no observation").length - 1).toBe(1);
       });
 
       test("a --keep or --known entry that matched nothing is warned about, a matching one is not", async () => {
