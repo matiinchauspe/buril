@@ -35,8 +35,25 @@ folder of Markdown files and consolidates them, and it sits beside **Yunque**, *
   Buril holds what has no repo home yet: work in flight, preferences, cross-project lessons and
   tool gotchas. When a note graduates to the repo, Buril keeps a pointer to it, never a copy.
 
-Delete `~/.buril` and you lose nothing. Buril's own state is regenerable, and the memory itself
-is pure `.md`.
+## Where your memory lives
+
+Buril uses two folders. Only one of them holds your memory.
+
+| Folder | What it holds | If you delete it |
+|---|---|---|
+| the **root**, e.g. `~/memory` (you choose it in `buril init`) | **the memory**: every entry, every page, every `index.md`, all plain `.md` | **you lose your memory.** Back it up |
+| the **home**, `~/.buril` (or `$BURIL_HOME`) | the config, the search index, locks and the failure log | you lose nothing: `buril init` writes the config again, and the next search rebuilds the index from the files |
+
+Back up the root. It is plain Markdown, so a private git repo or a synced folder both work well.
+Without a backup, decisions that live nowhere else depend on one disk.
+
+## Buril is not a handoff
+
+A session handoff is a shift-change note for one piece of work in flight: where it stands and
+what comes next. It is read once, rewritten each session and thrown away when the work ends.
+Buril is the site log: small, durable facts from every project, searched when one is needed and
+never edited, only corrected by a newer entry. A good handoff points at Buril entries rather
+than copying them.
 
 ## Install
 
@@ -174,8 +191,26 @@ Both migrations are one-offs, and both end with a reconciliation: every source r
 written, already present or dropped with a reason. Anything else is a fault, and the command
 exits 1.
 
-**From engram.** Run it with `--dry-run` first. The dry run prints the full report and writes
-nothing:
+**From engram, all projects at once.** One command migrates the whole database: each note lands
+in `<root>/<project>/`, whatever project it came from. Engram itself is never written to, because
+Buril reads a copy of it. The whole move:
+
+```sh
+buril init --root ~/memory                                   # a new, empty root
+buril migrate engram --db ~/.engram/engram.db --dry-run      # read the report
+buril migrate engram --db ~/.engram/engram.db                # the real run
+buril doctor
+```
+
+Migrate into a new root. Consolidation rewrites a topic's page from its entries. A hand-written
+page at the same path, one that lists no `sources:`, would be rewritten by the model, and its
+text kept only as far as the model keeps it.
+
+Migration writes entries, not pages. Each topic's page is built the next time someone saves to
+that topic. To build every page now, run `buril consolidate --pending`. It makes at least one model
+call per topic, and one per batch of 20 entries, so a large engram takes a while and uses your Claude quota.
+
+The dry run prints the full report and writes nothing:
 
 ```sh
 buril migrate engram --db ~/.engram/engram.db --known crisol --dry-run
