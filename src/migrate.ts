@@ -197,10 +197,11 @@ export function migrateEngram(home: string, dbFile: string, options: EngramOptio
   }
   const keep: string[] = [];
   for (const entry of options.keep ?? []) {
-    const segments = entry.replace(/\/$/, "").split("/").map(plain);
-    if (segments.length > 2) return { fault: `--keep "${entry}" has more than two segments; only \`project\` or \`project/segment\` can match` };
+    const segments = entry.replace(/\/+$/, "").split("/").map(plain);
     if (segments.some((s) => s === "")) return { fault: `--keep "${entry}" has an empty segment, which can never match` };
-    keep.push(segments.join("/"));
+    if (segments.length > 2) return { fault: `--keep "${entry}" has more than two segments; only \`project\` or \`project/segment\` can match` };
+    const prefix = segments.join("/");
+    if (!keep.includes(prefix)) keep.push(prefix);
   }
   const config = loadConfig(home);
   if ("fault" in config) return { fault: config.fault };

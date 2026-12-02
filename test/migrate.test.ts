@@ -278,6 +278,7 @@ describe("buril migrate", () => {
         const run = await runCli(["migrate", "engram", "--db", path.join(work, "nope.db"), "--known", "pehuapack-"], { home });
         expect(run.exitCode).toBe(1);
         expect(run.stderr).toContain("pehuapack-");
+        expect(run.stderr).toContain('compared as "pehuapack"');
         expect(run.stderr).not.toContain("no engram database");
       });
 
@@ -286,16 +287,27 @@ describe("buril migrate", () => {
           const run = await runCli(["migrate", "engram", "--db", path.join(work, "nope.db"), "--keep", entry], { home });
           expect(run.exitCode).toBe(1);
           expect(run.stderr).toContain(`"${entry}"`);
+          expect(run.stderr).toContain("has an empty segment");
+          expect(run.stderr).not.toContain("more than two segments");
           expect(run.stderr).not.toContain("no engram database");
         }
       });
 
-      test("--keep with a trailing slash is the same entry without it", async () => {
+      test("--keep with trailing slashes is the same entry without them", async () => {
         engramDb(db, [...rows(1, "yunque", () => "crisol/grill/a"), ...rows(1, "crisol", () => null)]);
-        const run = await runCli(["migrate", "engram", "--db", db, "--keep", "crisol/grill/"], { home });
+        for (const entry of ["crisol/grill/", "crisol/grill//"]) {
+          const run = await runCli(["migrate", "engram", "--db", db, "--keep", entry], { home });
+          expect(run.exitCode).toBe(0);
+          expect(run.stdout).not.toContain("matched no observation");
+          expect(run.stdout).not.toContain("crisol/grill:");
+        }
+      });
+
+      test("two --keep entries that normalise alike warn once when they match nothing", async () => {
+        engramDb(db, rows(1, "yunque", () => null));
+        const run = await runCli(["migrate", "engram", "--db", db, "--keep", "crisol/grill,crisol/grill/"], { home });
         expect(run.exitCode).toBe(0);
-        expect(run.stdout).not.toContain("matched no observation");
-        expect(run.stdout).not.toContain("crisol/grill:");
+        expect(run.stdout.split("warning: --keep crisol/grill matched no observation").length - 1).toBe(1);
       });
 
       test("a --keep or --known entry that matched nothing is warned about, a matching one is not", async () => {
@@ -357,7 +369,7 @@ describe("buril migrate", () => {
       for (const extra of [["--dry-run"], ["--known", "a"], ["--keep", "a"]]) {
         const run = await runCli(["migrate", "wiki", "--dir", dir, "--project", "pehuapack", ...extra], { home });
         expect(run.exitCode).toBe(1);
-        expect(run.stderr).toContain(extra[0]!);
+        expect(run.stderr).toContain(`${extra[0]!} does not apply to migrate wiki`);
         expect(filesUnder(root)).toHaveLength(0);
       }
     });

@@ -181,8 +181,7 @@ async function main(argv: string[]): Promise<number> {
         const ignored = (["dry-run", "known", "keep"] as const).find((flag) => values[flag] !== undefined);
         if (ignored) return fail(`--${ignored} does not apply to migrate wiki`);
         result = migrateWiki(home, values.dir, values.project);
-      }
-      else return fail(USAGE);
+      } else return fail(USAGE);
       if ("fault" in result) return fail(result.fault);
       if (values["dry-run"]) process.stderr.write("dry run: nothing written\n");
       const { text, balanced } = reconcile(source === "engram" ? values.db! : `${values.project}/raw.md`, result.tally);
