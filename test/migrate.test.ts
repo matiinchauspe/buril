@@ -143,6 +143,223 @@ describe("buril migrate", () => {
     expect(filesUnder(root)).toEqual([]);
   });
 
+  describe("engram: refiling by key", () => {
+    const at = "2026-10-01 10:00:00";
+    const rows = (n: number, project: string, key: (i: number) => string | null): Row[] =>
+      Array.from({ length: n }, (_, i) => ["decision", `${project} note ${i}`, "Body.", project, key(i), at] as Row);
+    const placed = (): Map<string, { project: string; topic: unknown }> =>
+      new Map(filesUnder(root).map((f) => [String(front(root, f).title), { project: f.split(path.sep)[0]!, topic: front(root, f).topic }]));
+
+    test("a key naming another engram project files the note there; its second segment is the topic only at five notes", async () => {
+      engramDb(db, [...rows(1, "yunque", () => "crisol/grill/q14-stack"), ...rows(1, "crisol", () => null)]);
+      const run = await runCli(["migrate", "engram", "--db", db], { home });
+      expect(run.exitCode).toBe(0);
+      expect(placed().get("yunque note 0")).toEqual({ project: "crisol", topic: "crisol" });
+      expect(run.stdout).toContain("crisol/grill: 1  yunque -> crisol");
+      expect(run.stdout).toContain("reconciled: 2 in = 2 out");
+      expect((await runCli(["doctor"], { home })).exitCode).toBe(0);
+    });
+
+    test("refiled notes count with the project's own toward the split, so one key has one topic whoever saved it", async () => {
+      engramDb(db, [
+        ...rows(3, "yunque", (i) => `crisol/grill/a${i}`).map((r, i): Row => [r[0], `from yunque ${i}`, r[2], r[3], r[4], r[5]]),
+        ...rows(2, "crisol", (i) => `crisol/grill/b${i}`),
+        ["decision", "leaf", "Body.", "yunque", "crisol/q14", at],
+      ]);
+      await runCli(["migrate", "engram", "--db", db], { home });
+      const out = placed();
+      for (let i = 0; i < 3; i++) expect(out.get(`from yunque ${i}`)).toEqual({ project: "crisol", topic: "grill" });
+      expect(out.get("crisol note 0")).toEqual({ project: "crisol", topic: "grill" });
+      expect(out.get("leaf")).toEqual({ project: "crisol", topic: "crisol" });
+    });
+
+    test("only notes that become entries count toward the split: drops and session summaries do not", async () => {
+      const key = (i: number) => `rudy/pagos/n${i}`;
+      engramDb(db, [
+        ...rows(4, "rudy", key),
+        ["decision", "", "Body.", "rudy", "rudy/pagos/blank", at],
+        ["session_summary", "Session summary", "Body.", "rudy", "rudy/pagos/session", at],
+      ]);
+      await runCli(["migrate", "engram", "--db", db], { home });
+      expect(placed().get("rudy note 0")).toEqual({ project: "rudy", topic: "rudy" });
+    });
+
+    test("a project in no engram project refiles only when the command line names it", async () => {
+      engramDb(db, rows(1, "yunque", () => "pehuapack/mvp-venta/stock"));
+      await runCli(["migrate", "engram", "--db", db], { home });
+      expect(placed().get("yunque note 0")).toEqual({ project: "yunque", topic: "pehuapack" });
+
+      rmSync(path.join(root, "yunque"), { recursive: true, force: true });
+      const run = await runCli(["migrate", "engram", "--db", db, "--known", "pehuapack"], { home });
+      expect(placed().get("yunque note 0")).toEqual({ project: "pehuapack", topic: "pehuapack" });
+      expect(run.stdout).toContain("pehuapack/mvp-venta: 1  yunque -> pehuapack");
+    });
+
+    test("under its own project a second segment becomes the topic at five notes, below that the project name", async () => {
+      engramDb(db, [
+        ...rows(5, "rudy", (i) => `rudy/rudy-mvp/n${i}`),
+        ...Array.from({ length: 4 }, (_, i): Row => ["decision", `few ${i}`, "Body.", "rudy", `rudy/small/n${i}`, at]),
+      ]);
+      await runCli(["migrate", "engram", "--db", db], { home });
+      const out = placed();
+      expect(out.get("rudy note 0")).toEqual({ project: "rudy", topic: "rudy-mvp" });
+      expect(out.get("few 0")).toEqual({ project: "rudy", topic: "rudy" });
+    });
+
+    test("a prefix named by --keep stays in its original project, by prefix or by whole project", async () => {
+      engramDb(db, [
+        ...rows(1, "yunque", () => "crisol/grill/q14"),
+        ["decision", "other crisol", "Body.", "yunque", "crisol/build/x", at],
+        ["decision", "tenaza one", "Body.", "yunque", "tenaza/x/y", at],
+        ...rows(1, "crisol", () => null),
+        ...rows(1, "tenaza", () => null),
+      ]);
+      const run = await runCli(["migrate", "engram", "--db", db, "--keep", "crisol/grill,tenaza"], { home });
+      const out = placed();
+      expect(out.get("yunque note 0")).toEqual({ project: "yunque", topic: "crisol" });
+      expect(out.get("other crisol")).toEqual({ project: "crisol", topic: "crisol" });
+      expect(out.get("tenaza one")).toEqual({ project: "yunque", topic: "tenaza" });
+      expect(run.stdout).not.toContain("crisol/grill:");
+    });
+
+    describe("dry run and flags that cannot match", () => {
+      const tree = (dir: string): string[] =>
+        readdirSync(dir, { recursive: true, withFileTypes: true })
+          .map((d) => path.join(d.parentPath, d.name) + (d.isFile() ? `\0${readFileSync(path.join(d.parentPath, d.name), "utf8")}` : ""))
+          .sort();
+      const flags = ["--known", "pehuapack", "--keep", "crisol/grill"];
+
+      test("--dry-run prints what a real run prints and leaves the root and BURIL_HOME untouched", async () => {
+        engramDb(db, [
+          ...rows(2, "yunque", () => "crisol/grill/a"),
+          ...rows(1, "yunque", () => "pehuapack/x/y"),
+          ["decision", "", "Body.", "yunque", null, at],
+          ...rows(1, "crisol", () => null),
+        ]);
+        const before = [tree(root), tree(home)];
+        const dry = await runCli(["migrate", "engram", "--db", db, ...flags, "--dry-run"], { home });
+        expect(dry.exitCode).toBe(0);
+        expect([tree(root), tree(home)]).toEqual(before);
+        const real = await runCli(["migrate", "engram", "--db", db, ...flags], { home });
+        expect(dry.stdout).toBe(real.stdout);
+        expect(dry.stderr).toContain("dry run: nothing written");
+        expect(real.stderr).not.toContain("dry run");
+        expect(real.stdout).toContain("reconciled:");
+      });
+
+      test("a dry run over entries already on disk reports them as present, and a conflicting file as a fault", async () => {
+        engramDb(db, rows(2, "yunque", () => null));
+        await runCli(["migrate", "engram", "--db", db], { home });
+        const again = await runCli(["migrate", "engram", "--db", db, "--dry-run"], { home });
+        expect(again.stdout).toContain("already present   2");
+        const file = path.join(root, filesUnder(root)[0]!);
+        writeFileSync(file, "changed");
+        const conflict = await runCli(["migrate", "engram", "--db", db, "--dry-run"], { home });
+        expect(conflict.exitCode).toBe(1);
+        expect(conflict.stdout).toContain("conflicts with a file of different content");
+        expect(readFileSync(file, "utf8")).toBe("changed");
+      });
+
+      test("--known with an invalid project name fails naming it, before the database is read", async () => {
+        const run = await runCli(["migrate", "engram", "--db", path.join(work, "nope.db"), "--known", "Bad_Name"], { home });
+        expect(run.exitCode).toBe(1);
+        expect(run.stderr).toContain("Bad_Name");
+        expect(run.stderr).not.toContain("no engram database");
+      });
+
+      test("--keep of three segments fails naming the prefix, before the database is read", async () => {
+        const run = await runCli(["migrate", "engram", "--db", path.join(work, "nope.db"), "--keep", "a/b/c"], { home });
+        expect(run.exitCode).toBe(1);
+        expect(run.stderr).toContain("a/b/c");
+        expect(run.stderr).toContain("more than two segments");
+        expect(run.stderr).not.toContain("no engram database");
+      });
+
+      test("--keep with an empty segment before a third one fails on the empty segment", async () => {
+        const run = await runCli(["migrate", "engram", "--db", path.join(work, "nope.db"), "--keep", "a//b/c"], { home });
+        expect(run.exitCode).toBe(1);
+        expect(run.stderr).toContain('"a//b/c"');
+        expect(run.stderr).toContain("has an empty segment");
+        expect(run.stderr).not.toContain("more than two segments");
+      });
+
+      test("--known that plain() would rewrite fails naming it, before the database is read", async () => {
+        const run = await runCli(["migrate", "engram", "--db", path.join(work, "nope.db"), "--known", "pehuapack-"], { home });
+        expect(run.exitCode).toBe(1);
+        expect(run.stderr).toContain("pehuapack-");
+        expect(run.stderr).toContain('compared as "pehuapack"');
+        expect(run.stderr).not.toContain("no engram database");
+      });
+
+      test("--keep with an empty segment fails naming the entry, before the database is read", async () => {
+        for (const entry of ["/crisol", "a//b"]) {
+          const run = await runCli(["migrate", "engram", "--db", path.join(work, "nope.db"), "--keep", entry], { home });
+          expect(run.exitCode).toBe(1);
+          expect(run.stderr).toContain(`"${entry}"`);
+          expect(run.stderr).toContain("has an empty segment");
+          expect(run.stderr).not.toContain("more than two segments");
+          expect(run.stderr).not.toContain("no engram database");
+        }
+      });
+
+      test("--keep that plain() empties fails naming what it was compared as, not an empty segment", async () => {
+        for (const entry of ["!!!", "a/-", "a/_"]) {
+          const run = await runCli(["migrate", "engram", "--db", path.join(work, "nope.db"), "--keep", entry], { home });
+          expect(run.exitCode).toBe(1);
+          expect(run.stderr).toContain(`"${entry}"`);
+          expect(run.stderr).toContain('compared as ""');
+          expect(run.stderr).not.toContain("has an empty segment");
+          expect(run.stderr).not.toContain("no engram database");
+        }
+      });
+
+      test("--keep with trailing slashes is the same entry without them", async () => {
+        engramDb(db, [...rows(1, "yunque", () => "crisol/grill/a"), ...rows(1, "crisol", () => null)]);
+        for (const entry of ["crisol/grill/", "crisol/grill//"]) {
+          const run = await runCli(["migrate", "engram", "--db", db, "--keep", entry], { home });
+          expect(run.exitCode).toBe(0);
+          expect(run.stdout).not.toContain("matched no observation");
+          expect(run.stdout).not.toContain("crisol/grill:");
+        }
+      });
+
+      test("two --keep entries that normalise alike warn once when they match nothing", async () => {
+        engramDb(db, rows(1, "yunque", () => null));
+        const run = await runCli(["migrate", "engram", "--db", db, "--keep", "crisol/grill,crisol/grill/"], { home });
+        expect(run.exitCode).toBe(0);
+        expect(run.stdout.split("warning: --keep crisol/grill matched no observation").length - 1).toBe(1);
+      });
+
+      test("a --known name repeated warns once when it matches nothing", async () => {
+        engramDb(db, rows(1, "yunque", () => null));
+        const run = await runCli(["migrate", "engram", "--db", db, "--known", "zzz,zzz"], { home });
+        expect(run.exitCode).toBe(0);
+        expect(run.stdout.split("warning: --known zzz matched no observation").length - 1).toBe(1);
+      });
+
+      test("a --keep or --known entry that matched nothing is warned about, a matching one is not", async () => {
+        engramDb(db, [...rows(1, "yunque", () => "crisol/grill/a"), ...rows(1, "crisol", () => null)]);
+        const run = await runCli(["migrate", "engram", "--db", db, "--known", "pehuapack,crisol", "--keep", "crisol/grill,nothing/here"], { home });
+        expect(run.exitCode).toBe(0);
+        expect(run.stdout).toContain("warning: --known pehuapack matched no observation");
+        expect(run.stdout).toContain("warning: --keep nothing/here matched no observation");
+        expect(run.stdout).not.toContain("--known crisol");
+        expect(run.stdout).not.toContain("--keep crisol/grill");
+      });
+    });
+
+    test("a keyless observation still lands in general, and the count reconciles", async () => {
+      engramDb(db, [
+        ["decision", "keyless", "Body.", "yunque", null, at],
+        ["decision", "keyed", "Body.", "yunque", "crisol/a/b", at],
+        ...rows(1, "crisol", () => null),
+      ]);
+      const run = await runCli(["migrate", "engram", "--db", db], { home });
+      expect(placed().get("keyless")).toEqual({ project: "yunque", topic: "general" });
+      expect(run.stdout).toContain("reconciled: 3 in = 3 out");
+    });
+  });
+
   describe("wiki", () => {
     const RAW = [
       "# raw",
@@ -173,6 +390,16 @@ describe("buril migrate", () => {
       writeFileSync(path.join(dir, "raw.md"), RAW);
       return dir;
     }
+
+    test("--dry-run, --known and --keep fail naming the flag and leave the root untouched", async () => {
+      const dir = wiki();
+      for (const extra of [["--dry-run"], ["--known", "a"], ["--keep", "a"]]) {
+        const run = await runCli(["migrate", "wiki", "--dir", dir, "--project", "pehuapack", ...extra], { home });
+        expect(run.exitCode).toBe(1);
+        expect(run.stderr).toContain(`${extra[0]!} does not apply to migrate wiki`);
+        expect(filesUnder(root)).toHaveLength(0);
+      }
+    });
 
     test("each dated heading is an entry, its subsections stay in the body, and doctor passes", async () => {
       const run = await runCli(["migrate", "wiki", "--dir", wiki(), "--project", "pehuapack"], { home });

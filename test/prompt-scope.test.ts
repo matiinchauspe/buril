@@ -86,7 +86,7 @@ describe("a consolidation prompt carries only what changed", () => {
     expect(second).not.toContain(c);
   });
 
-  test("with no page, the prompt holds every entry of the topic", async () => {
+  test("with no page and under 20 entries, the prompt holds every entry of the topic", async () => {
     const ids = [mintUlid(Date.now() - 2000), mintUlid(Date.now() - 1000), mintUlid()];
     for (const id of ids) put(id);
 
