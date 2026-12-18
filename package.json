@@ -8,10 +8,12 @@
   "scripts": {
     "typecheck": "tsc --noEmit",
     "test": "bun test",
-    "build": "bun build ./src/cli.ts --compile --outfile dist/buril"
+    "build": "bun build ./src/cli.ts --compile --outfile dist/buril",
+    "prepare": "lefthook install"
   },
   "devDependencies": {
     "@types/bun": "latest",
+    "lefthook": "^2.3.3",
     "typescript": "^5.9.0"
   },
   "dependencies": {
